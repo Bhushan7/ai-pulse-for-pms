@@ -1,117 +1,244 @@
-import { useEffect, useState } from "react";
-import { summarize } from "@/lib/summarize";
+import { useEffect, useState, useCallback } from "react";
+import { summarizeArticle } from "@/lib/summarize";
 import type { Article } from "@/components/ArticleCard";
 
-interface ArticleModalProps {
-  article: Article;
-  onClose: () => void;
-}
-
-export function ArticleModal({ article, onClose }: ArticleModalProps) {
-  const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
-  const [summary, setSummary] = useState("");
+/**
+ * ArticleModal
+ *
+ * Props:
+ *   article: Article | null
+ *   onClose: () => void
+ */
+export function ArticleModal({ article, onClose }: { article: Article | null; onClose: () => void }) {
+  const [bullets, setBullets] = useState<string[]>([]);
+  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
-  async function fetchSummary() {
+  const fetchSummary = useCallback(async () => {
+    if (!article) return;
     setStatus("loading");
+    setBullets([]);
+    setErrorMsg("");
+
     try {
-      const text = await summarize({ data: { title: article.title, content: article.content } });
-      setSummary(text);
+      const result = await summarizeArticle({
+        title: article.title,
+        content: article.content,
+      });
+      setBullets(result);
       setStatus("success");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Something went wrong");
+      setErrorMsg((err as Error).message ?? "Something went wrong.");
       setStatus("error");
     }
-  }
+  }, [article]);
 
+  // Fetch summary whenever a new article is selected
   useEffect(() => {
-    fetchSummary();
-  }, [article.url]);
+    if (article) fetchSummary();
+  }, [article, fetchSummary]);
 
+  // Close on Escape key
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  const bullets = summary
-    .split("\n")
-    .map((line) => line.replace(/^[-•*\d.]+\s*/, "").trim())
-    .filter(Boolean);
+  if (!article) return null;
+
+  const formattedDate = article.publishedAt
+    ? new Date(article.publishedAt).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/20 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
+    <>
+      {/* Backdrop */}
       <div
-        className="relative w-full max-w-lg rounded-xl border border-border bg-background p-6 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
+        onClick={onClose}
+        style={{
+          position: "fixed",
+          inset: 0,
+          background: "rgba(0,0,0,0.55)",
+          backdropFilter: "blur(3px)",
+          zIndex: 100,
+          animation: "fadeIn 0.15s ease",
+        }}
+      />
+
+      {/* Modal panel */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        style={{
+          position: "fixed",
+          top: "50%",
+          left: "50%",
+          transform: "translate(-50%, -50%)",
+          zIndex: 101,
+          width: "min(640px, 92vw)",
+          maxHeight: "82vh",
+          overflowY: "auto",
+          background: "#fff",
+          borderRadius: "16px",
+          boxShadow: "0 24px 64px rgba(0,0,0,0.18)",
+          padding: "32px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "20px",
+          animation: "slideUp 0.2s ease",
+        }}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              {article.source}
-            </span>
-            <h2 className="mt-1 text-lg font-semibold leading-snug tracking-tight">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
+          <div style={{ flex: 1 }}>
+            {(article.source || formattedDate) && (
+              <p style={{ margin: "0 0 6px", fontSize: "12px", fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: "#888" }}>
+                {[article.source, formattedDate].filter(Boolean).join(" · ")}
+              </p>
+            )}
+            <h2
+              id="modal-title"
+              style={{ margin: 0, fontSize: "20px", fontWeight: 700, lineHeight: 1.35, color: "#111" }}
+            >
               {article.title}
             </h2>
           </div>
+
+          {/* Close button */}
           <button
             onClick={onClose}
             aria-label="Close"
-            className="shrink-0 text-lg leading-none text-muted-foreground transition hover:text-foreground"
+            style={{
+              flexShrink: 0,
+              width: "32px",
+              height: "32px",
+              borderRadius: "50%",
+              border: "none",
+              background: "#f2f2f2",
+              cursor: "pointer",
+              fontSize: "16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#555",
+            }}
           >
             ✕
           </button>
         </div>
 
-        {/* Body */}
-        <div className="mt-5 min-h-[120px]">
-          {status === "loading" && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-foreground" />
-              Summarising with Claude…
-            </div>
-          )}
+        {/* Divider */}
+        <hr style={{ border: "none", borderTop: "1px solid #eee", margin: 0 }} />
 
-          {status === "success" && (
-            <ul className="space-y-2">
-              {bullets.map((bullet, i) => (
-                <li key={i} className="flex gap-2 text-sm leading-relaxed">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                  {bullet}
-                </li>
-              ))}
-            </ul>
-          )}
+        {/* Summary section label */}
+        <p style={{ margin: 0, fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#aaa" }}>
+          AI Summary
+        </p>
 
-          {status === "error" && (
-            <div className="space-y-3">
-              <p className="text-sm text-destructive">{errorMsg}</p>
-              <button
-                onClick={fetchSummary}
-                className="text-sm font-medium underline-offset-4 hover:underline"
+        {/* States */}
+        {status === "loading" && (
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", color: "#888", fontSize: "14px" }}>
+            <Spinner />
+            Summarizing…
+          </div>
+        )}
+
+        {status === "error" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <p style={{ margin: 0, fontSize: "14px", color: "#c0392b" }}>
+              ⚠ {errorMsg}
+            </p>
+            <button
+              onClick={fetchSummary}
+              style={{
+                alignSelf: "flex-start",
+                padding: "8px 16px",
+                borderRadius: "8px",
+                border: "1px solid #ddd",
+                background: "#fff",
+                fontSize: "13px",
+                cursor: "pointer",
+                fontWeight: 600,
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {status === "success" && (
+          <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "12px" }}>
+            {bullets.map((bullet, i) => (
+              <li
+                key={i}
+                style={{
+                  display: "flex",
+                  gap: "10px",
+                  fontSize: "15px",
+                  lineHeight: 1.55,
+                  color: "#222",
+                }}
               >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
+                <span style={{ flexShrink: 0, marginTop: "2px", width: "20px", height: "20px", borderRadius: "50%", background: "#f0f0f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700, color: "#555" }}>
+                  {i + 1}
+                </span>
+                {bullet}
+              </li>
+            ))}
+          </ul>
+        )}
 
         {/* Footer */}
-        <div className="mt-6 border-t border-border pt-4">
+        <div style={{ marginTop: "auto", paddingTop: "8px" }}>
           <a
             href={article.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm font-medium text-foreground transition hover:opacity-70"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "#0066cc",
+              textDecoration: "none",
+            }}
           >
             Read full article →
           </a>
         </div>
       </div>
-    </div>
+
+      <style>{`
+        @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes slideUp { from { opacity: 0; transform: translate(-50%, -46%) } to { opacity: 1; transform: translate(-50%, -50%) } }
+        @keyframes spin { to { transform: rotate(360deg) } }
+      `}</style>
+    </>
+  );
+}
+
+function Spinner() {
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        width: "16px",
+        height: "16px",
+        border: "2px solid #ddd",
+        borderTopColor: "#555",
+        borderRadius: "50%",
+        animation: "spin 0.7s linear infinite",
+        flexShrink: 0,
+      }}
+    />
   );
 }
