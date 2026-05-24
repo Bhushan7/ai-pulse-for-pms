@@ -22,8 +22,7 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
 
     try {
       const result = await summarizeArticle({
-        title: article.title,
-        content: article.content,
+        data: { title: article.title, content: article.content },
       });
       setBullets(result);
       setStatus("success");
