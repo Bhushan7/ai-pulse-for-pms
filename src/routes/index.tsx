@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Toaster } from "sonner";
 import { Newspaper, Zap, Link2, Twitter } from "lucide-react";
 import { SubscribeForm } from "@/components/SubscribeForm";
+import { ArticleCard, type Article } from "@/components/ArticleCard";
+import { ArticleModal } from "@/components/ArticleModal";
 
 export const Route = createFileRoute("/")({
   component: Landing,
@@ -22,37 +25,42 @@ export const Route = createFileRoute("/")({
   }),
 });
 
-const SAMPLE_ISSUES = [
+const SAMPLE_ISSUES: Article[] = [
   {
-    tag: "Model update",
-    headline: "OpenAI releases new model with improved reasoning",
-    summary:
+    source: "Model update",
+    title: "OpenAI releases new model with improved reasoning",
+    content:
       "The new model trades a little speed for noticeably better multi-step reasoning. Early benchmarks show stronger performance on planning and code tasks. Pricing stays in line with the previous generation.",
-    useCase:
-      "Swap it into your AI-assisted ticket triage flow and re-run last week's hard cases. If accuracy jumps, ship it behind a feature flag for your support team.",
+    url: "#",
+    publishedAt: new Date().toISOString(),
   },
   {
-    tag: "Tooling",
-    headline: "Anthropic ships native computer-use for agents",
-    summary:
+    source: "Tooling",
+    title: "Anthropic ships native computer-use for agents",
+    content:
       "Claude can now drive a real browser end-to-end with screenshots and clicks. Reliability is uneven but the affordance is new. Expect a wave of QA, research, and onboarding agents.",
-    useCase:
-      "Prototype a 'first-run walkthrough' agent that actually completes setup for new users instead of just describing it. Measure activation lift in your next experiment cycle.",
+    url: "#",
+    publishedAt: new Date().toISOString(),
   },
   {
-    tag: "Industry shift",
-    headline: "Enterprise buyers start asking about 'model portability'",
-    summary:
+    source: "Industry shift",
+    title: "Enterprise buyers start asking about 'model portability'",
+    content:
       "Procurement teams are pushing vendors to avoid hard model lock-in. Abstraction layers and BYO-key are showing up in RFPs. This changes how you architect AI features for big customers.",
-    useCase:
-      "Audit your AI features for hard-coded providers. Add a thin model router now — it's a one-sprint task and unblocks enterprise deals later.",
+    url: "#",
+    publishedAt: new Date().toISOString(),
   },
 ];
 
 function Landing() {
+  const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <Toaster position="top-center" />
+      {selectedArticle && (
+        <ArticleModal article={selectedArticle} onClose={() => setSelectedArticle(null)} />
+      )}
 
       {/* Nav */}
       <header className="border-b border-border">
@@ -156,37 +164,12 @@ function Landing() {
           </p>
 
           <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {SAMPLE_ISSUES.map((issue) => (
-              <article
-                key={issue.headline}
-                className="flex flex-col rounded-lg border border-border bg-background p-6 shadow-[0_1px_0_rgb(0_0_0_/_0.02)]"
-              >
-                <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {issue.tag}
-                </span>
-                <h3 className="mt-2 text-lg font-semibold tracking-tight leading-snug">
-                  {issue.headline}
-                </h3>
-                <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  {issue.summary}
-                </p>
-
-                <div className="mt-5 rounded-md border-l-2 border-accent bg-accent/10 px-4 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-foreground/80">
-                    PM use case
-                  </p>
-                  <p className="mt-1 text-sm leading-relaxed text-foreground">
-                    {issue.useCase}
-                  </p>
-                </div>
-
-                <a
-                  href="#"
-                  className="mt-5 inline-flex items-center gap-1 text-sm font-medium text-foreground hover:opacity-70 transition"
-                >
-                  Read more →
-                </a>
-              </article>
+            {SAMPLE_ISSUES.map((article) => (
+              <ArticleCard
+                key={article.title}
+                article={article}
+                onClick={setSelectedArticle}
+              />
             ))}
           </div>
         </div>
