@@ -4,5 +4,6 @@
       "path": "/api/scraper",
       "schedule": "0 6 * * 1"
     }
-  ]
+  ],
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
 }
