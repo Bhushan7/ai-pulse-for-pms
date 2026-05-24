@@ -1,190 +1,173 @@
-📖 About
-AI Pulse for PMs is a weekly AI newsletter landing page and subscription platform designed specifically for Product Managers. Every week, it cuts through the AI noise and delivers what actually matters to PMs — in plain English.
-Each issue includes:
+# AI Pulse for PMs 📬
 
-🗞️ Curated AI news & updates — filtered for relevance to product work
-⚡ PM use cases — concrete examples of how each update applies to your daily workflow
-🔗 Deep dive links — original articles, blogs, and sources for those who want to go further
+**A weekly newsletter built for Product Managers who want to actually understand AI — not just hear about it.**
 
+Every week, AI Pulse cuts through the noise and delivers what matters to PMs in plain English. No hype. No fluff. Just the updates that affect your work, with real examples of how to use them.
 
-✨ Features
+---
 
-Landing page with hero, feature highlights, and sample issue preview
-Email subscription form with success state feedback
-Sample newsletter preview — shows readers exactly what to expect
-Responsive design — works on mobile, tablet, and desktop
-Email capture backend — stores subscriber emails (via Supabase / Resend / Mailchimp)
-Minimal, clean aesthetic — Notion-inspired, white space-heavy, typography-first
+## What's in each issue?
 
+- **Curated AI news** — filtered for relevance to product work, so you're not drowning in tech headlines
+- **PM use cases** — concrete examples of how each update applies to your daily workflow
+- **Deep dive links** — for when you want to go further on a topic
 
-🛠️ Tech Stack
-LayerTechnologyFrontendReact + ViteStylingTailwind CSSEmail BackendSupabase (or Resend / Mailchimp)DeploymentLovable / Vercel / NetlifyFontsInter / Geist
+---
 
-Note: This project was scaffolded using Lovable. The tech stack above reflects Lovable's default output. Adjust based on your actual generated output.
+## What this project includes
 
+- A clean, mobile-friendly landing page with a hero section, feature highlights, and a sample issue preview
+- An email signup form so readers can subscribe
+- A working backend that stores subscriber emails
+- A sample newsletter preview so people know what they're signing up for
 
-🚀 Getting Started
-Prerequisites
+---
 
-Node.js v18+
-npm or yarn
-A Supabase account (for email storage) — or swap with your preferred backend
+## Getting started
 
-Installation
-bash# Clone the repository
+You'll need [Node.js](https://nodejs.org/) (version 18 or higher) installed on your computer. If you're not sure whether you have it, open your terminal and type `node -v`.
+
+**1. Download the project**
+
+```bash
 git clone https://github.com/your-username/ai-pulse-for-pms.git
-
-# Navigate into the project
 cd ai-pulse-for-pms
+```
 
-# Install dependencies
+**2. Install dependencies**
+
+```bash
 npm install
+```
 
-# Start the development server
+**3. Start the local server**
+
+```bash
 npm run dev
-The app will be running at http://localhost:5173.
+```
 
-⚙️ Configuration
-Create a .env file in the root directory and add the following environment variables:
-env# Supabase (for email storage)
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+Open your browser and go to `http://localhost:5173` — you should see the landing page.
 
-# Optional: Resend (for sending emails)
-RESEND_API_KEY=your_resend_api_key
+---
 
-# Optional: Mailchimp
-MAILCHIMP_API_KEY=your_mailchimp_api_key
-MAILCHIMP_AUDIENCE_ID=your_audience_id
+## Setting up email storage
 
-⚠️ Never commit your .env file. It is already included in .gitignore.
+This project uses [Supabase](https://supabase.com) to store subscriber emails. Supabase is free to get started and takes about 10 minutes to set up.
 
+**Step 1 — Create a Supabase project**
 
-📁 Project Structure
-ai-pulse-for-pms/
-├── public/                  # Static assets
-├── src/
-│   ├── components/
-│   │   ├── Hero.jsx         # Hero section with email form
-│   │   ├── Features.jsx     # "What You Get" 3-card section
-│   │   ├── SampleIssue.jsx  # Newsletter preview cards
-│   │   ├── Subscribe.jsx    # Bottom CTA section
-│   │   └── Footer.jsx       # Footer with links
-│   ├── lib/
-│   │   └── supabase.js      # Supabase client setup
-│   ├── App.jsx              # Main app entry
-│   └── main.jsx             # React DOM render
-├── .env                     # Environment variables (not committed)
-├── .env.example             # Example env file (safe to commit)
-├── index.html
-├── tailwind.config.js
-├── vite.config.js
-└── README.md
+Head to [supabase.com](https://supabase.com), create a free account, and start a new project.
 
-🗄️ Database Setup (Supabase)
+**Step 2 — Create the subscribers table**
 
-Create a new project at supabase.com
-Run the following SQL in the Supabase SQL editor to create the subscribers table:
+In your Supabase dashboard, open the SQL editor and paste this:
 
-sqlCREATE TABLE subscribers (
+```sql
+CREATE TABLE subscribers (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   subscribed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   is_active BOOLEAN DEFAULT TRUE
 );
 
-Enable Row Level Security (RLS) and add an insert policy for anonymous users:
+ALTER TABLE subscribers ENABLE ROW LEVEL SECURITY;
 
-sqlALTER TABLE subscribers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow anonymous inserts" ON subscribers
+FOR INSERT TO anon WITH CHECK (true);
+```
 
-CREATE POLICY "Allow anonymous inserts"
-ON subscribers FOR INSERT
-TO anon
-WITH CHECK (true);
+**Step 3 — Connect it to the project**
 
-Copy your project URL and anon key from Settings → API into your .env file.
+Create a file called `.env` in the root of the project folder and add your Supabase credentials (find these under Settings → API in your Supabase dashboard):
 
+```
+VITE_SUPABASE_URL=your_supabase_project_url
+VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+```
 
-📬 Sending the Weekly Newsletter
-This repo handles subscriber capture. For actually sending the weekly newsletter, here are the recommended options:
-Option A — Resend (Recommended)
+> ⚠️ Never share or commit this file. It's already in `.gitignore` so it won't be accidentally uploaded to GitHub.
 
-Sign up at resend.com
-Connect your domain
-Use Resend's API or dashboard to send to your Supabase subscriber list
-Great for developers; clean React Email templates supported
+---
 
-Option B — Mailchimp
+## Sending the weekly newsletter
 
-Export subscribers from Supabase as CSV
-Import into a Mailchimp audience
-Use Mailchimp's campaign builder for weekly sends
+This project collects subscribers — but to actually send emails, you'll need a separate tool. Here are three good options:
 
-Option C — Buttondown
+| Option | Best for | Notes |
+|--------|----------|-------|
+| **[Resend](https://resend.com)** | Developers | Clean API, supports React templates |
+| **[Mailchimp](https://mailchimp.com)** | Non-technical users | Export subscribers from Supabase as CSV, import into Mailchimp |
+| **[Buttondown](https://buttondown.email)** | Writers | Markdown-first, simple, can sync with Supabase via Zapier |
 
-Simple, markdown-first newsletter tool
-Can connect via Zapier to Supabase for automatic subscriber sync
+---
 
+## Customising the site
 
-🧩 Customisation Guide
-Updating the Sample Issue Preview
-Edit src/components/SampleIssue.jsx and update the mock newsletter cards with real content from your latest issue.
-Changing the Accent Color
-In tailwind.config.js, update the accent color token:
-jstheme: {
-  extend: {
-    colors: {
-      accent: '#4F6BED', // Change this to your preferred accent color
-    }
-  }
-}
-Updating Social Proof Numbers
-In src/components/Hero.jsx, find and update the subscriber count line:
-jsx<p>Join 1,000+ product managers staying ahead of AI</p>
-Adding Past Issues
-Create a /issues route and link to individual issue pages (or link out to your email platform's public archive — Resend, Mailchimp, and Buttondown all support public archives).
+**Change the sample issue content**
+Edit `src/components/SampleIssue.jsx` and swap in content from your latest issue.
 
-🚢 Deployment
-Deploy to Vercel
-bashnpm install -g vercel
+**Change the accent color**
+Open `tailwind.config.js` and update this line:
+```js
+accent: '#4F6BED', // Replace with your preferred hex color
+```
+
+**Update the subscriber count**
+In `src/components/Hero.jsx`, find the line that reads *"Join 1,000+ product managers..."* and update the number as your list grows.
+
+---
+
+## Publishing the site
+
+**Deploy to Vercel (recommended)**
+
+```bash
+npm install -g vercel
 vercel
-Add your environment variables in the Vercel dashboard under Settings → Environment Variables.
-Deploy to Netlify
-bashnpm run build
-# Drag and drop the /dist folder into Netlify's dashboard
-Or connect your GitHub repo to Netlify for automatic deployments on push.
+```
 
-🗺️ Roadmap
+Then add your environment variables in the Vercel dashboard under Settings → Environment Variables.
 
- Landing page v1 (hero, features, sample issue, subscribe CTA)
- Supabase email capture
- Confirmation email on subscribe
- Public issues archive (/issues)
- Individual issue pages with SEO metadata
- Referral / share mechanic ("Share with a PM friend")
- Admin dashboard to view subscriber count
- RSS feed for issues
+**Deploy to Netlify**
 
+```bash
+npm run build
+```
 
-🤝 Contributing
-Contributions, issues, and feature requests are welcome. Feel free to open an issue or submit a pull request.
+Drag and drop the `/dist` folder into [Netlify's dashboard](https://netlify.com), or connect your GitHub repo for automatic deploys whenever you push changes.
 
-Fork the repo
-Create your feature branch: git checkout -b feature/your-feature
-Commit your changes: git commit -m 'Add your feature'
-Push to the branch: git push origin feature/your-feature
-Open a Pull Request
+---
 
+## What's coming next
 
-📄 License
-This project is licensed under the MIT License. See the LICENSE file for details.
+- [ ] Confirmation email when someone subscribes
+- [ ] Public archive of past issues
+- [ ] Individual issue pages with SEO metadata
+- [ ] Referral mechanic ("Share with a PM friend")
+- [ ] Admin dashboard to view subscriber count
+- [ ] RSS feed
 
-💬 Contact
-Have feedback or want to collaborate? Reach out:
+---
 
-🐦 Twitter/X: @yourhandle
-📧 Email: hello@aipulseforpms.com
-🌐 Website: aipulseforpms.com
+## Want to contribute?
 
+Contributions are welcome! Here's the quick version:
+
+1. Fork the repo
+2. Create a branch: `git checkout -b feature/your-feature`
+3. Make your changes and commit: `git commit -m 'Add your feature'`
+4. Push and open a Pull Request
+
+---
+
+## Get in touch
+
+Have feedback, a collab idea, or just want to say hi?
+
+- 🐦 Twitter/X: [@yourhandle](https://twitter.com/yourhandle)
+- 📧 Email: [hello@aipulseforpms.com](mailto:hello@aipulseforpms.com)
+- 🌐 Website: [aipulseforpms.com](https://aipulseforpms.com)
+
+---
 
 Built for PMs, by a PM. No spam. Unsubscribe anytime.
