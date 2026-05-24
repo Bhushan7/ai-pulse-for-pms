@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
+const CLAUDE_MODEL = "claude-sonnet-4-5";
+
 function buildPrompt({ title, content }: { title: string; content: string }) {
   return `You are a concise news summarizer. Summarize the article below into exactly 3–5 bullet points.
 
@@ -30,7 +32,7 @@ export const summarizeArticle = createServerFn({ method: "POST" })
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-20250514",
+        model: CLAUDE_MODEL,
         max_tokens: 1000,
         messages: [{ role: "user", content: buildPrompt(data) }],
       }),
