@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Toaster } from "sonner";
 import { Newspaper, Zap, Link2, Twitter } from "lucide-react";
 import { SubscribeForm } from "@/components/SubscribeForm";
 import { ArticleCard, type Article } from "@/components/ArticleCard";
 import { ArticleModal } from "@/components/ArticleModal";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/")({
   component: Landing,
@@ -52,8 +54,40 @@ const SAMPLE_ISSUES: Article[] = [
   },
 ];
 
+type ArticleRow = {
+  title: string;
+  url: string;
+  source: string;
+  published_at: string;
+  raw_content: string | null;
+};
+
 function Landing() {
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+
+  const { data: liveArticles, isLoading, isError } = useQuery({
+    queryKey: ["articles"],
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any)
+        .from("articles")
+        .select("title, url, source, published_at, raw_content")
+        .order("published_at", { ascending: false })
+        .limit(3) as { data: ArticleRow[] | null; error: unknown };
+
+      if (error) throw error;
+
+      return (data ?? []).map((row) => ({
+        title: row.title,
+        url: row.url,
+        source: row.source,
+        content: row.raw_content ?? "",
+        publishedAt: row.published_at,
+      })) satisfies Article[];
+    },
+  });
+
+  const displayArticles = isError || !liveArticles?.length ? SAMPLE_ISSUES : liveArticles;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -164,13 +198,33 @@ function Landing() {
           </p>
 
           <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {SAMPLE_ISSUES.map((article) => (
-              <ArticleCard
-                key={article.title}
-                article={article}
-                onClick={setSelectedArticle}
-              />
-            ))}
+            {isLoading
+              ? Array.from({ length: 3 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="flex animate-pulse flex-col rounded-lg border border-border bg-background p-6"
+                  >
+                    <div className="h-3 w-20 rounded bg-muted" />
+                    <div className="mt-3 h-5 w-full rounded bg-muted" />
+                    <div className="mt-1 h-5 w-3/4 rounded bg-muted" />
+                    <div className="mt-4 space-y-2">
+                      <div className="h-3 w-full rounded bg-muted" />
+                      <div className="h-3 w-full rounded bg-muted" />
+                      <div className="h-3 w-2/3 rounded bg-muted" />
+                    </div>
+                    <div className="mt-auto flex justify-between pt-5">
+                      <div className="h-3 w-16 rounded bg-muted" />
+                      <div className="h-3 w-20 rounded bg-muted" />
+                    </div>
+                  </div>
+                ))
+              : displayArticles.map((article) => (
+                  <ArticleCard
+                    key={article.title}
+                    article={article}
+                    onClick={setSelectedArticle}
+                  />
+                ))}
           </div>
         </div>
       </section>
