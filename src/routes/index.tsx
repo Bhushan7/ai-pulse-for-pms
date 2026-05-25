@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Toaster } from "sonner";
 import { Newspaper, Zap, Link2, Twitter } from "lucide-react";
 import { SubscribeForm } from "@/components/SubscribeForm";
@@ -267,7 +267,7 @@ function Landing() {
             </div>
             <nav className="flex items-center gap-6 text-sm text-muted-foreground">
               <a href="#" className="hover:text-foreground transition">About</a>
-              <a href="#" className="hover:text-foreground transition">Past Issues</a>
+              <Link to="/issues" className="hover:text-foreground transition">Past Issues</Link>
               <a
                 href="#"
                 aria-label="Twitter"
