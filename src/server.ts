@@ -84,12 +84,12 @@ export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     switch (event.cron) {
       // Sunday 06:00 UTC — scrape RSS + summarise (moved from Monday per PR#5)
-      case "0 6 * * 0":
+      case "0 6 * * 7":
         ctx.waitUntil(scheduledHandler(env));
         break;
 
       // Sunday 18:00 UTC — send weekly email to subscribers
-      case "0 18 * * 0":
+      case "0 18 * * 7":
         ctx.waitUntil(emailHandler(env));
         break;
 
