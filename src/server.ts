@@ -2,6 +2,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { scheduledHandler } from "./worker/cron";
+import { emailHandler } from "./worker/email";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -9,13 +10,16 @@ interface Env {
   VITE_SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   ANTHROPIC_API_KEY: string;
+  RESEND_API_KEY: string;
+  EMAIL_FROM: string;
+  SITE_URL: string;
 }
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
 };
 
-// ─── SSR fetch handler (unchanged from PR#1 / PR#2) ──────────────────────────
+// ─── SSR fetch handler (unchanged) ───────────────────────────────────────────
 
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 
@@ -66,7 +70,6 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 // ─── Cloudflare Worker export ─────────────────────────────────────────────────
 
 export default {
-  // Handles all normal HTTP requests (TanStack Start SSR)
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
@@ -78,12 +81,20 @@ export default {
     }
   },
 
-  // Handles the Monday 06:00 UTC cron trigger (PR#3)
-  async scheduled(
-    _event: ScheduledEvent,
-    env: Env,
-    ctx: ExecutionContext
-  ): Promise<void> {
-    ctx.waitUntil(scheduledHandler(env));
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    switch (event.cron) {
+      // Sunday 06:00 UTC — scrape RSS + summarise (moved from Monday per PR#5)
+      case "0 6 * * 0":
+        ctx.waitUntil(scheduledHandler(env));
+        break;
+
+      // Sunday 18:00 UTC — send weekly email to subscribers
+      case "0 18 * * 0":
+        ctx.waitUntil(emailHandler(env));
+        break;
+
+      default:
+        console.warn(`[server] Unknown cron: ${event.cron}`);
+    }
   },
 };
