@@ -7,8 +7,10 @@
 
   "triggers": {
     "crons": [
-      "0 6 * * 7",   // Sunday 06:00 UTC — scrape + summarise (PR#3, moved from Monday)
-      "0 18 * * 7"   // Sunday 18:00 UTC — send email to subscribers (PR#5)
+      // Sunday 06:00 UTC — scrape + summarise
+      "0 6 * * 7",
+      // Sunday 18:00 UTC — send weekly email to confirmed subscribers
+      "0 18 * * 7"
     ]
   }
 }
