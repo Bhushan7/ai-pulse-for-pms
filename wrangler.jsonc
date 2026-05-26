@@ -5,8 +5,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "main": "src/server.ts",
 
-  // PR#3: Weekly cron — every Monday at 06:00 UTC
   "triggers": {
-    "crons": ["0 6 * * 1"]
+    "crons": [
+      "0 6 * * 0",   // Sunday 06:00 UTC — scrape + summarise (PR#3, moved from Monday)
+      "0 18 * * 0"   // Sunday 18:00 UTC — send email to subscribers (PR#5)
+    ]
   }
 }
