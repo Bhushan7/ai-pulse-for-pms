@@ -175,7 +175,8 @@ export const triggerEmailSend = createServerFn({ method: "POST" })
     const { data: subscribers, error: subError } = await supabaseAdmin
       .from("subscribers")
       .select("email")
-      .eq("confirmed", true);
+      .eq("confirmed", true)
+      .eq("unsubscribed", false);
 
     if (subError) throw new Error("Failed to fetch subscribers.");
     if (!subscribers?.length) return { ok: true, sent: 0, message: "No confirmed subscribers." };

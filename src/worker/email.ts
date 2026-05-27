@@ -66,7 +66,8 @@ async function fetchTopArticles(env: Env): Promise<ArticleRow[]> {
 async function fetchSubscribers(env: Env): Promise<Subscriber[]> {
   const params = new URLSearchParams({
     select: "email",
-    confirmed: "eq.true",   // only confirmed subscribers
+    confirmed: "eq.true",
+    unsubscribed: "eq.false",
   });
 
   const res = await fetch(
