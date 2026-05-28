@@ -310,7 +310,7 @@ function IssuesPage() {
               </p>
             </div>
             <nav className="flex items-center gap-6 text-sm text-muted-foreground">
-              <a href="#" className="hover:text-foreground transition">About</a>
+              <Link to="/about" className="hover:text-foreground transition">About</Link>
               <Link to="/issues" className="hover:text-foreground transition text-foreground font-medium">
                 Past Issues
               </Link>
