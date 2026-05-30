@@ -514,15 +514,33 @@ export const triggerFullCron = createServerFn({ method: "POST" })
       throw new Error("Unauthorized.");
     }
     const env = buildCronEnv();
-    const scrape = await runScrapeAndUpsert(env);
-    const summarise = await runSummarise(env);
-    const score = await runScore(env);
-    return {
-      saved: scrape.saved,
-      skipped: scrape.skipped,
-      summarised: summarise.summarised,
-      summariseFailed: summarise.failed,
-      scored: score.scored,
-      scoreFailed: score.failed,
-    };
+    let saved = 0, skipped = 0;
+    let summarised = 0, summariseFailed = 0;
+    let scored = 0, scoreFailed = 0;
+
+    try {
+      const result = await runScrapeAndUpsert(env);
+      saved = result.saved;
+      skipped = result.skipped;
+    } catch (err) {
+      console.error("[admin] scrape+upsert step failed:", (err as Error).message);
+    }
+
+    try {
+      const result = await runSummarise(env);
+      summarised = result.summarised;
+      summariseFailed = result.failed;
+    } catch (err) {
+      console.error("[admin] summarise step failed:", (err as Error).message);
+    }
+
+    try {
+      const result = await runScore(env);
+      scored = result.scored;
+      scoreFailed = result.failed;
+    } catch (err) {
+      console.error("[admin] score step failed:", (err as Error).message);
+    }
+
+    return { saved, skipped, summarised, summariseFailed, scored, scoreFailed };
   });
