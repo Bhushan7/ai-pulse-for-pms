@@ -12,6 +12,11 @@ export interface AdminArticle {
   published_at: string;
   summary: string | null;
   raw_content: string | null;
+  score: number | null;
+  score_reason: string | null;
+  suggested_mode: string | null;
+  pm_use_case: string | null;
+  backlog_status: string | null;
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -38,10 +43,11 @@ export const fetchAdminArticles = createServerFn({ method: "POST" })
 
     const { data: rows, error } = await supabaseAdmin
       .from("articles")
-      .select("id, title, url, source, published_at, summary, raw_content")
+      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, backlog_status")
       .gte("published_at", since.toISOString())
       .lte("published_at", until.toISOString())
-      .order("published_at", { ascending: false });
+      .gte("score", 5)
+      .order("score", { ascending: false });
 
     if (error) throw new Error("Failed to fetch articles.");
     return (rows ?? []) as AdminArticle[];
@@ -62,6 +68,142 @@ export const saveSummary = createServerFn({ method: "POST" })
 
     if (error) throw new Error("Failed to save summary.");
     return { ok: true };
+  });
+
+// ─── Generate use cases ───────────────────────────────────────────────────────
+
+function buildUseCasePrompt(title: string, source: string, content: string, suggested_mode: string): string {
+  return `You are a PM use case writer for an AI newsletter. Your job is to turn an article
+into a specific, actionable use case that a PM can apply immediately.
+
+YOUR ROLE
+The PM reading this has ~2 minutes. They want to know: what can I do with this news
+TODAY? Not tomorrow, not after a meeting — today. Your job is to make that crystal clear.
+
+OUTPUT FORMAT
+Write in this exact structure:
+
+[Use case headline that starts with a verb or concrete action]
+
+[1-2 paragraphs explaining the use case and concrete action. Include:
+  - What the PM actually does (the steps)
+  - What tool they use
+  - Roughly how long it takes
+  - Why this matters right now]
+
+Do NOT include "Why it matters" section or news bullets —
+just the use case itself.
+
+KEY PRINCIPLES
+- Be specific, not aspirational
+- Include the actual steps or prompt the PM will use
+- Time estimates should be realistic
+- No fluff, no "think about"
+- Tone: direct, friendly, no marketing speak
+- Write as if you're advising a colleague over coffee
+
+ARTICLE DATA
+Title: ${title}
+Source: ${source}
+Content: ${content}
+Assigned Mode: ${suggested_mode}`;
+}
+
+export const generateUseCases = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => {
+    const schema = z.object({ articleIds: z.array(z.string().uuid()).length(3) });
+    return schema.parse(input);
+  })
+  .handler(async ({ data }) => {
+    const { data: rows, error } = await supabaseAdmin
+      .from("articles")
+      .select("id, title, source, raw_content, suggested_mode")
+      .in("id", data.articleIds);
+
+    if (error || !rows?.length) throw new Error("Failed to fetch articles for use case generation.");
+
+    const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY ?? "";
+
+    const results: Array<{ id: string; pm_use_case: string }> = [];
+
+    await Promise.all(
+      rows.map(async (article) => {
+        const res = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": ANTHROPIC_API_KEY,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: "claude-sonnet-4-6",
+            max_tokens: 1000,
+            messages: [{
+              role: "user",
+              content: buildUseCasePrompt(
+                article.title ?? "",
+                article.source ?? "",
+                article.raw_content ?? "",
+                article.suggested_mode ?? "workflow"
+              ),
+            }],
+          }),
+        });
+
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          throw new Error(err?.error?.message ?? `Claude API error ${res.status} for article ${article.id}`);
+        }
+
+        const json = (await res.json()) as { content?: Array<{ text: string }> };
+        const pm_use_case = json.content?.[0]?.text?.trim() ?? "";
+
+        await supabaseAdmin
+          .from("articles")
+          .update({ pm_use_case })
+          .eq("id", article.id);
+
+        results.push({ id: article.id, pm_use_case });
+      })
+    );
+
+    return results;
+  });
+
+// ─── Save pm_use_case ─────────────────────────────────────────────────────────
+
+export const saveUseCase = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => {
+    const schema = z.object({ id: z.string().uuid(), pm_use_case: z.string().min(1).max(10000) });
+    return schema.parse(input);
+  })
+  .handler(async ({ data }) => {
+    const { error } = await supabaseAdmin
+      .from("articles")
+      .update({ pm_use_case: data.pm_use_case })
+      .eq("id", data.id);
+    if (error) throw new Error("Failed to save use case.");
+    return { ok: true };
+  });
+
+// ─── Fetch backlog articles ───────────────────────────────────────────────────
+
+export const fetchBacklogArticles = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => input as Record<string, never>)
+  .handler(async () => {
+    const twoWeeksAgo = new Date();
+    twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 14);
+
+    const { data: rows, error } = await supabaseAdmin
+      .from("articles")
+      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, backlog_status")
+      .gte("published_at", twoWeeksAgo.toISOString())
+      .gte("score", 7)
+      .is("sent_at", null)
+      .order("score", { ascending: false });
+
+    if (error) throw new Error("Failed to fetch backlog articles.");
+    return (rows ?? []) as AdminArticle[];
   });
 
 // ─── Trigger send ─────────────────────────────────────────────────────────────
