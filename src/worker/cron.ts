@@ -472,6 +472,40 @@ export async function scheduledHandler(env: Env): Promise<void> {
   console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
 }
 
+// ─── Exported step helpers (used by admin panel) ─────────────────────────────
+
+export type CronEnv = Env;
+
+export async function runScrapeAndUpsert(env: Env): Promise<{ saved: number; skipped: number }> {
+  const allArticles: RawArticle[] = [];
+  for (const source of SOURCES) {
+    const articles = await parseFeed(source);
+    allArticles.push(...articles);
+  }
+  return upsertArticles(env, allArticles);
+}
+
+export async function runSummarise(env: Env): Promise<{ summarised: number; failed: number }> {
+  const unsummarised = await fetchUnsummarised(env);
+  let summarised = 0;
+  let failed = 0;
+  for (const article of unsummarised) {
+    const summary = await summariseArticle(env, article);
+    if (summary) {
+      await saveSummary(env, article.id, summary);
+      summarised++;
+    } else {
+      failed++;
+    }
+  }
+  return { summarised, failed };
+}
+
+export async function runScore(env: Env): Promise<{ scored: number; failed: number }> {
+  const unscored = await fetchUnscored(env);
+  return scoreArticlesBatch(env, unscored);
+}
+
 // ─── XML helpers ─────────────────────────────────────────────────────────────
 
 function extractTag(xml: string, tag: string): string | null {
