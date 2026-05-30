@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { runScrapeAndUpsert, runSummarise, runScore } from "../worker/cron";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -462,4 +463,66 @@ export const triggerEmailSend = createServerFn({ method: "POST" })
     }
 
     return { ok: true, sent, failed, message: `Sent to ${sent} subscriber${sent !== 1 ? "s" : ""}.` };
+  });
+
+// ─── Cron pipeline triggers ───────────────────────────────────────────────────
+
+function buildCronEnv() {
+  return {
+    SUPABASE_URL: process.env.SUPABASE_URL ?? "",
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? "",
+    CRON_SECRET: process.env.CRON_SECRET ?? "",
+  };
+}
+
+export const scrapeRSSFeeds = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => input as { password: string })
+  .handler(async ({ data }) => {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword || data.password !== adminPassword) {
+      throw new Error("Unauthorized.");
+    }
+    return runScrapeAndUpsert(buildCronEnv());
+  });
+
+export const summariseUnsummarisedArticles = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => input as { password: string })
+  .handler(async ({ data }) => {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword || data.password !== adminPassword) {
+      throw new Error("Unauthorized.");
+    }
+    return runSummarise(buildCronEnv());
+  });
+
+export const scoreUnScoredArticles = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => input as { password: string })
+  .handler(async ({ data }) => {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword || data.password !== adminPassword) {
+      throw new Error("Unauthorized.");
+    }
+    return runScore(buildCronEnv());
+  });
+
+export const triggerFullCron = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => input as { password: string })
+  .handler(async ({ data }) => {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword || data.password !== adminPassword) {
+      throw new Error("Unauthorized.");
+    }
+    const env = buildCronEnv();
+    const scrape = await runScrapeAndUpsert(env);
+    const summarise = await runSummarise(env);
+    const score = await runScore(env);
+    return {
+      saved: scrape.saved,
+      skipped: scrape.skipped,
+      summarised: summarise.summarised,
+      summariseFailed: summarise.failed,
+      scored: score.scored,
+      scoreFailed: score.failed,
+    };
   });
