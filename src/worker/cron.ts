@@ -260,7 +260,8 @@ async function summariseArticle(
   }
 }
 
-interface ScoringResponse {
+interface BatchScoringResponse {
+  article_index: number;
   actionability_score: number;
   specificity_score: number;
   universality_score: number;
@@ -269,7 +270,14 @@ interface ScoringResponse {
   suggested_mode: string;
 }
 
-function buildScoringPrompt(title: string, source: string, content: string): string {
+function buildBatchScoringPrompt(articles: DbArticle[]): string {
+  const articleBlocks = articles
+    .map(
+      (a, i) =>
+        `Article ${i + 1}:\nTitle: ${a.title}\nSource: ${a.source}\nContent: ${a.raw_content}\n---`
+    )
+    .join("\n\n");
+
   return `You are an article scoring system for a PM newsletter. Your job is to evaluate
 whether each article has a practical, actionable use case for Product Managers.
 
@@ -313,77 +321,80 @@ strongest use case:
 - tool_comparison: A comparison of 2+ tools on a specific PM task (head-to-head)
 
 OUTPUT FORMAT
-Return ONLY valid JSON, no other text:
+Return ONLY a valid JSON array, no other text. Each object must include article_index (0-based):
 
-{
-  "actionability_score": <1-10>,
-  "specificity_score": <1-10>,
-  "universality_score": <1-10>,
-  "final_score": <1-10>,
-  "score_reason": "<one sentence explaining the score>",
-  "suggested_mode": "<prompt|workflow|framework|tool_comparison>"
-}
-
-ARTICLE TO SCORE
-Title: ${title}
-Source: ${source}
-Content: ${content}`;
-}
-
-async function scoreArticle(env: Env, article: DbArticle): Promise<ScoringResponse | null> {
-  if (!article.raw_content?.trim()) return null;
-
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": env.ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: CLAUDE_SCORING_MODEL,
-        max_tokens: 512,
-        messages: [
-          {
-            role: "user",
-            content: buildScoringPrompt(article.title, article.source, article.raw_content),
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(err?.error?.message ?? `HTTP ${res.status}`);
-    }
-
-    const json = (await res.json()) as { content?: Array<{ text: string }> };
-    const raw = json.content?.[0]?.text ?? "";
-    return JSON.parse(raw.trim()) as ScoringResponse;
-  } catch (err) {
-    console.error(`[cron] Score failed for "${article.title}":`, (err as Error).message);
-    return null;
+[
+  {
+    "article_index": 0,
+    "actionability_score": <1-10>,
+    "specificity_score": <1-10>,
+    "universality_score": <1-10>,
+    "final_score": <1-10>,
+    "score_reason": "<one sentence explaining the score>",
+    "suggested_mode": "<prompt|workflow|framework|tool_comparison>"
   }
+]
+
+ARTICLES TO SCORE (${articles.length} articles):
+
+${articleBlocks}`;
 }
 
-async function scoreArticles(env: Env): Promise<{ scored: number; failed: number }> {
-  const unscored = await fetchUnscored(env);
-  console.log(`[cron] Articles to score: ${unscored.length}`);
-
+async function scoreArticlesBatch(env: Env, articles: DbArticle[]): Promise<{ scored: number; failed: number }> {
+  const BATCH_SIZE = 10;
+  const totalBatches = Math.ceil(articles.length / BATCH_SIZE);
   let scored = 0;
   let failed = 0;
-  const BATCH = 5;
 
-  for (let i = 0; i < unscored.length; i += BATCH) {
-    const batch = unscored.slice(i, i + BATCH);
-    const results = await Promise.all(batch.map((a) => scoreArticle(env, a)));
+  for (let i = 0; i < articles.length; i += BATCH_SIZE) {
+    const batchNum = Math.floor(i / BATCH_SIZE) + 1;
+    const batch = articles.slice(i, i + BATCH_SIZE);
+    const validBatch = batch.filter((a) => a.raw_content?.trim());
 
-    for (let j = 0; j < batch.length; j++) {
-      const article = batch[j];
-      const result = results[j];
-      if (result) {
+    failed += batch.length - validBatch.length;
+
+    if (validBatch.length === 0) continue;
+
+    console.log(`[cron] Batch ${batchNum}/${totalBatches}: scoring ${validBatch.length} articles`);
+
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": env.ANTHROPIC_API_KEY,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: CLAUDE_SCORING_MODEL,
+          max_tokens: 2_048,
+          messages: [
+            {
+              role: "user",
+              content: buildBatchScoringPrompt(validBatch),
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        throw new Error(err?.error?.message ?? `HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as { content?: Array<{ text: string }> };
+      const raw = json.content?.[0]?.text ?? "";
+      const results = JSON.parse(raw.trim()) as BatchScoringResponse[];
+
+      const scoredIndices = new Set<number>();
+      for (const result of results) {
+        const article = validBatch[result.article_index];
+        if (!article) {
+          console.error(`[cron] Invalid article_index ${result.article_index} in batch ${batchNum}`);
+          failed++;
+          continue;
+        }
         const backlog_status = result.final_score >= 7 ? "eligible" : "ineligible";
         await saveScore(
           env,
@@ -393,10 +404,20 @@ async function scoreArticles(env: Env): Promise<{ scored: number; failed: number
           result.suggested_mode,
           backlog_status
         );
+        scoredIndices.add(result.article_index);
         scored++;
-      } else {
-        failed++;
       }
+
+      const missing = validBatch.length - scoredIndices.size;
+      if (missing > 0) {
+        console.error(`[cron] Batch ${batchNum}/${totalBatches}: ${missing} articles had no score returned`);
+        failed += missing;
+      }
+
+      console.log(`[cron] Batch ${batchNum}/${totalBatches}: scored ${scoredIndices.size} articles`);
+    } catch (err) {
+      console.error(`[cron] Batch ${batchNum}/${totalBatches} failed:`, (err as Error).message);
+      failed += validBatch.length;
     }
   }
 
@@ -445,7 +466,9 @@ export async function scheduledHandler(env: Env): Promise<void> {
 
   // ── Step 4: Score articles for PM use case strength ───────────────────────
   console.log("[cron] Step 4/4 — Scoring articles for PM relevance");
-  const { scored, failed: scoreFailed } = await scoreArticles(env);
+  const unscored = await fetchUnscored(env);
+  console.log(`[cron] Articles to score: ${unscored.length}`);
+  const { scored, failed: scoreFailed } = await scoreArticlesBatch(env, unscored);
   console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
 }
 
