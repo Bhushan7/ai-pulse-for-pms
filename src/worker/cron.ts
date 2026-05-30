@@ -10,7 +10,7 @@ import { SOURCES } from "../../api/scraper/sources.js";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface Env {
-  VITE_SUPABASE_URL: string;
+  SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   ANTHROPIC_API_KEY: string;
 }
@@ -107,7 +107,7 @@ async function upsertArticles(env: Env, articles: RawArticle[]): Promise<{ saved
   const CHUNK = 50;
   for (let i = 0; i < articles.length; i += CHUNK) {
     const chunk = articles.slice(i, i + CHUNK);
-    const res = await fetch(`${env.VITE_SUPABASE_URL}/rest/v1/articles`, {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles`, {
       method: "POST",
       headers: supabaseHeaders(env),
       body: JSON.stringify(chunk),
@@ -127,7 +127,7 @@ async function upsertArticles(env: Env, articles: RawArticle[]): Promise<{ saved
 
 async function fetchUnsummarised(env: Env): Promise<DbArticle[]> {
   const res = await fetch(
-    `${env.VITE_SUPABASE_URL}/rest/v1/articles?summary=is.null&raw_content=neq.&select=id,title,raw_content`,
+    `${env.SUPABASE_URL}/rest/v1/articles?summary=is.null&raw_content=neq.&select=id,title,raw_content`,
     {
       headers: {
         apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -144,7 +144,7 @@ async function fetchUnsummarised(env: Env): Promise<DbArticle[]> {
 
 async function saveSummary(env: Env, id: string, summary: string): Promise<void> {
   const res = await fetch(
-    `${env.VITE_SUPABASE_URL}/rest/v1/articles?id=eq.${id}`,
+    `${env.SUPABASE_URL}/rest/v1/articles?id=eq.${id}`,
     {
       method: "PATCH",
       headers: {
