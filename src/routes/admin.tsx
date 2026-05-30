@@ -4,12 +4,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast, Toaster } from "sonner";
 import {
   Loader2, LogOut, Send, ChevronLeft, ChevronRight,
-  Check, ExternalLink, Pencil, X, Save,
+  Check, ExternalLink, Pencil, X, Save, RefreshCw, Inbox,
 } from "lucide-react";
 import {
   verifyAdminPassword,
   fetchAdminArticles,
-  saveSummary,
+  fetchBacklogArticles,
+  generateUseCases,
+  saveUseCase,
   triggerEmailSend,
   type AdminArticle,
 } from "@/lib/admin.functions";
@@ -23,6 +25,20 @@ export const Route = createFileRoute("/admin")({
 
 const SESSION_KEY = "admin_pw";
 const MAX_SELECTED = 3;
+
+const MODE_LABELS: Record<string, string> = {
+  prompt: "Prompt",
+  workflow: "Workflow",
+  framework: "Framework",
+  tool_comparison: "Tool comparison",
+};
+
+const MODE_COLORS: Record<string, string> = {
+  prompt: "bg-violet-100 text-violet-700",
+  workflow: "bg-blue-100 text-blue-700",
+  framework: "bg-amber-100 text-amber-700",
+  tool_comparison: "bg-emerald-100 text-emerald-700",
+};
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
@@ -76,6 +92,95 @@ function LoginScreen({ onSuccess }: { onSuccess: (pw: string) => void }) {
   );
 }
 
+// ─── Score badge ──────────────────────────────────────────────────────────────
+
+function ScoreBadge({ score }: { score: number | null }) {
+  if (score === null) return null;
+  const color =
+    score >= 8 ? "bg-emerald-100 text-emerald-700" :
+    score >= 6 ? "bg-amber-100 text-amber-700" :
+    "bg-secondary text-muted-foreground";
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${color}`}>
+      {score}/10
+    </span>
+  );
+}
+
+// ─── Use case display / editor ────────────────────────────────────────────────
+
+function UseCaseBlock({
+  articleId,
+  initialValue,
+  onSaved,
+}: {
+  articleId: string;
+  initialValue: string;
+  onSaved: (id: string, value: string) => void;
+}) {
+  const saveUseCaseFn = useServerFn(saveUseCase);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(initialValue);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await saveUseCaseFn({ data: { id: articleId, pm_use_case: draft } });
+      onSaved(articleId, draft);
+      setEditing(false);
+      toast.success("Use case saved.");
+    } catch {
+      toast.error("Failed to save use case.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div className="mt-3">
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={8}
+          className="w-full rounded-md border border-border bg-secondary/40 px-3 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-foreground/10 resize-none"
+        />
+        <div className="mt-2 flex gap-2">
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background transition hover:bg-foreground/90 disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+            Save
+          </button>
+          <button
+            onClick={() => { setDraft(initialValue); setEditing(false); }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-secondary/40"
+          >
+            <X className="h-3 w-3" />
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 rounded-md bg-secondary/30 border border-border/60 px-3.5 py-3">
+      <p className="text-sm leading-relaxed text-foreground whitespace-pre-wrap">{draft}</p>
+      <button
+        onClick={() => setEditing(true)}
+        className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition"
+      >
+        <Pencil className="h-3 w-3" />
+        Edit use case
+      </button>
+    </div>
+  );
+}
+
 // ─── Article card ─────────────────────────────────────────────────────────────
 
 function AdminCard({
@@ -83,47 +188,23 @@ function AdminCard({
   selected,
   selectionDisabled,
   onToggle,
-  onSave,
+  useCaseText,
+  onUseCaseSaved,
 }: {
   article: AdminArticle;
   selected: boolean;
   selectionDisabled: boolean;
   onToggle: (id: string) => void;
-  onSave: (id: string, summary: string) => Promise<void>;
+  useCaseText: string | null;
+  onUseCaseSaved: (id: string, value: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(article.summary ?? "");
-  const [saving, setSaving] = useState(false);
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await onSave(article.id, draft);
-      setEditing(false);
-      toast.success("Summary saved.");
-    } catch {
-      toast.error("Failed to save summary.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCancel = () => {
-    setDraft(article.summary ?? "");
-    setEditing(false);
-  };
-
   return (
     <div
       className={`flex flex-col rounded-lg border bg-background transition ${
-        selected
-          ? "border-foreground ring-1 ring-foreground"
-          : "border-border"
+        selected ? "border-foreground ring-1 ring-foreground" : "border-border"
       }`}
     >
-      {/* Card header */}
       <div className="flex items-start gap-3 p-5 pb-3">
-        {/* Checkbox */}
         <button
           onClick={() => onToggle(article.id)}
           disabled={selectionDisabled && !selected}
@@ -138,13 +219,35 @@ function AdminCard({
         </button>
 
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {article.source}
-          </p>
+          {/* Source + mode badges row */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {article.source}
+            </span>
+            {article.suggested_mode && (
+              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                MODE_COLORS[article.suggested_mode] ?? "bg-secondary text-muted-foreground"
+              }`}>
+                {MODE_LABELS[article.suggested_mode] ?? article.suggested_mode}
+              </span>
+            )}
+          </div>
+
           <h3 className="mt-1 text-sm font-semibold leading-snug tracking-tight line-clamp-2">
             {article.title}
           </h3>
-          <div className="mt-1 flex items-center gap-3">
+
+          {/* Score row */}
+          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+            <ScoreBadge score={article.score} />
+            {article.score_reason && (
+              <span className="text-xs text-muted-foreground line-clamp-1 flex-1">
+                {article.score_reason}
+              </span>
+            )}
+          </div>
+
+          <div className="mt-1.5 flex items-center gap-3">
             <span className="text-xs text-muted-foreground">
               {new Date(article.published_at).toLocaleDateString("en-GB", {
                 day: "numeric", month: "short", year: "numeric",
@@ -157,103 +260,48 @@ function AdminCard({
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition"
             >
               <ExternalLink className="h-3 w-3" />
-              Source
+              Read
             </a>
           </div>
         </div>
       </div>
 
-      {/* Summary */}
-      <div className="px-5 pb-5 flex-1 flex flex-col">
-        {editing ? (
-          <>
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={6}
-              className="w-full rounded-md border border-border bg-secondary/40 px-3 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-foreground/10 resize-none"
-              placeholder="Enter summary bullets, one per line starting with •"
-            />
-            <div className="mt-2 flex gap-2">
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background transition hover:bg-foreground/90 disabled:opacity-60"
-              >
-                {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-                Save
-              </button>
-              <button
-                onClick={handleCancel}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-secondary/40"
-              >
-                <X className="h-3 w-3" />
-                Cancel
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            {article.summary ? (
-              <div className="text-sm leading-relaxed text-muted-foreground space-y-1 flex-1">
-                {article.summary.split("\n").filter(Boolean).map((line, i) => (
-                  <p key={i} className="flex gap-2">
-                    <span className="text-foreground/40 shrink-0">•</span>
-                    <span>{line.replace(/^[•\-\*]\s*/, "")}</span>
-                  </p>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground/60 italic flex-1">No summary yet.</p>
-            )}
-            <button
-              onClick={() => setEditing(true)}
-              className="mt-3 self-start inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition"
-            >
-              <Pencil className="h-3 w-3" />
-              Edit summary
-            </button>
-          </>
-        )}
-      </div>
+      {/* Use case block (only shown after generation) */}
+      {useCaseText !== null && (
+        <div className="px-5 pb-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">PM Use Case</p>
+          <UseCaseBlock
+            articleId={article.id}
+            initialValue={useCaseText}
+            onSaved={onUseCaseSaved}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
-// ─── Main page ────────────────────────────────────────────────────────────────
+// ─── Backlog view ─────────────────────────────────────────────────────────────
 
-function AdminPage() {
-  const [password, setPassword] = useState<string | null>(null);
-  const [articles, setArticles] = useState<AdminArticle[]>([]);
-  const [weeksBack, setWeeksBack] = useState(0);
-  const [loadingArticles, setLoadingArticles] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [sending, setSending] = useState(false);
-
-  const fetchArticles = useServerFn(fetchAdminArticles);
-  const saveArticleSummary = useServerFn(saveSummary);
+function BacklogView({ password }: { password: string }) {
+  const fetchBacklog = useServerFn(fetchBacklogArticles);
+  const genUseCases = useServerFn(generateUseCases);
   const triggerSend = useServerFn(triggerEmailSend);
+  const [articles, setArticles] = useState<AdminArticle[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [useCases, setUseCases] = useState<Record<string, string>>({});
+  const [generating, setGenerating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const useCasesGenerated = selected.size === MAX_SELECTED &&
+    Array.from(selected).every((id) => useCases[id] !== undefined);
 
-  // Restore session on mount
   useEffect(() => {
-    const stored = sessionStorage.getItem(SESSION_KEY);
-    if (stored) setPassword(stored);
-  }, []);
-
-  // Fetch articles when authenticated or week changes
-  useEffect(() => {
-    if (!password) return;
-    setLoadingArticles(true);
-    setSelected(new Set());
-    fetchArticles({ data: { weeksBack } })
+    fetchBacklog({ data: {} })
       .then(setArticles)
-      .catch(() => toast.error("Failed to load articles."))
-      .finally(() => setLoadingArticles(false));
-  }, [password, weeksBack]);
-
-  if (!password) {
-    return <LoginScreen onSuccess={setPassword} />;
-  }
+      .catch(() => toast.error("Failed to load backlog."))
+      .finally(() => setLoading(false));
+  }, []);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -263,35 +311,223 @@ function AdminPage() {
     });
   };
 
-  const handleSave = async (id: string, summary: string) => {
-    await saveArticleSummary({ data: { id, summary } });
-    setArticles((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, summary } : a))
-    );
+  const handleGenerate = async () => {
+    if (selected.size !== MAX_SELECTED) return;
+    setGenerating(true);
+    try {
+      const results = await genUseCases({ data: { articleIds: Array.from(selected) } });
+      const map: Record<string, string> = {};
+      for (const r of results) map[r.id] = r.pm_use_case;
+      setUseCases((prev) => ({ ...prev, ...map }));
+      setArticles((prev) =>
+        prev.map((a) => (map[a.id] !== undefined ? { ...a, pm_use_case: map[a.id] } : a))
+      );
+      toast.success("Use cases generated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Generation failed.");
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const handleSend = async () => {
     if (selected.size !== MAX_SELECTED) return;
     setSending(true);
     try {
-      const result = await triggerSend({
-        data: { articleIds: Array.from(selected), password },
-      });
+      const result = await triggerSend({ data: { articleIds: Array.from(selected), password } });
       toast.success(result.message ?? "Email sent!");
       setSelected(new Set());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Send failed.";
-      toast.error(msg);
+      toast.error(err instanceof Error ? err.message : "Send failed.");
     } finally {
       setSending(false);
     }
   };
 
-  const weekLabel = weeksBack === 0
-    ? "This week"
-    : weeksBack === 1
-    ? "Last week"
-    : `${weeksBack} weeks ago`;
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!articles.length) {
+    return (
+      <div className="rounded-lg border border-border bg-secondary/40 px-6 py-16 text-center">
+        <Inbox className="h-8 w-8 mx-auto text-muted-foreground/40 mb-3" />
+        <p className="text-sm font-medium">Backlog is empty.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Articles scoring 7+ that haven't been sent will appear here.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <SelectionBar
+        selectedCount={selected.size}
+        useCasesGenerated={useCasesGenerated}
+        generating={generating}
+        sending={sending}
+        onGenerate={handleGenerate}
+        onSend={handleSend}
+      />
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 mt-6">
+        {articles.map((article) => (
+          <AdminCard
+            key={article.id}
+            article={article}
+            selected={selected.has(article.id)}
+            selectionDisabled={selected.size >= MAX_SELECTED}
+            onToggle={toggleSelect}
+            useCaseText={useCases[article.id] ?? article.pm_use_case ?? null}
+            onUseCaseSaved={(id, val) => setUseCases((prev) => ({ ...prev, [id]: val }))}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Selection bar ────────────────────────────────────────────────────────────
+
+function SelectionBar({
+  selectedCount,
+  useCasesGenerated,
+  generating,
+  sending,
+  onGenerate,
+  onSend,
+}: {
+  selectedCount: number;
+  useCasesGenerated: boolean;
+  generating: boolean;
+  sending: boolean;
+  onGenerate: () => void;
+  onSend: () => void;
+}) {
+  const ready = selectedCount === MAX_SELECTED;
+
+  return (
+    <div className={`flex items-center justify-between rounded-lg border px-5 py-3 transition ${
+      ready ? "border-foreground bg-foreground/5" : "border-border bg-secondary/20"
+    }`}>
+      <p className="text-sm">
+        <span className="font-semibold">{selectedCount}</span>
+        <span className="text-muted-foreground"> / {MAX_SELECTED} articles selected</span>
+        {ready && !useCasesGenerated && (
+          <span className="ml-2 text-foreground font-medium">— ready to generate</span>
+        )}
+        {useCasesGenerated && (
+          <span className="ml-2 text-foreground font-medium">— ready to send</span>
+        )}
+      </p>
+
+      {useCasesGenerated ? (
+        <button
+          onClick={onSend}
+          disabled={sending}
+          className="inline-flex items-center gap-2 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          {sending ? "Sending…" : "Send Newsletter"}
+        </button>
+      ) : (
+        <button
+          onClick={onGenerate}
+          disabled={!ready || generating}
+          className="inline-flex items-center gap-2 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          {generating ? "Generating use cases…" : "Generate Use Cases for Selected 3"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
+
+type Tab = "curator" | "backlog";
+
+function AdminPage() {
+  const [password, setPassword] = useState<string | null>(null);
+  const [articles, setArticles] = useState<AdminArticle[]>([]);
+  const [weeksBack, setWeeksBack] = useState(0);
+  const [loadingArticles, setLoadingArticles] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [useCases, setUseCases] = useState<Record<string, string>>({});
+  const [generating, setGenerating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [tab, setTab] = useState<Tab>("curator");
+
+  const fetchArticles = useServerFn(fetchAdminArticles);
+  const genUseCases = useServerFn(generateUseCases);
+  const triggerSend = useServerFn(triggerEmailSend);
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem(SESSION_KEY);
+    if (stored) setPassword(stored);
+  }, []);
+
+  useEffect(() => {
+    if (!password) return;
+    setLoadingArticles(true);
+    setSelected(new Set());
+    setUseCases({});
+    fetchArticles({ data: { weeksBack } })
+      .then(setArticles)
+      .catch(() => toast.error("Failed to load articles."))
+      .finally(() => setLoadingArticles(false));
+  }, [password, weeksBack]);
+
+  if (!password) return <LoginScreen onSuccess={setPassword} />;
+
+  const toggleSelect = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const useCasesGenerated = selected.size === MAX_SELECTED &&
+    Array.from(selected).every((id) => useCases[id] !== undefined);
+
+  const handleGenerate = async () => {
+    if (selected.size !== MAX_SELECTED) return;
+    setGenerating(true);
+    try {
+      const results = await genUseCases({ data: { articleIds: Array.from(selected) } });
+      const map: Record<string, string> = {};
+      for (const r of results) map[r.id] = r.pm_use_case;
+      setUseCases((prev) => ({ ...prev, ...map }));
+      setArticles((prev) =>
+        prev.map((a) => (map[a.id] !== undefined ? { ...a, pm_use_case: map[a.id] } : a))
+      );
+      toast.success("Use cases generated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Generation failed.");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if (selected.size !== MAX_SELECTED) return;
+    setSending(true);
+    try {
+      const result = await triggerSend({ data: { articleIds: Array.from(selected), password } });
+      toast.success(result.message ?? "Email sent!");
+      setSelected(new Set());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Send failed.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const weekLabel = weeksBack === 0 ? "This week" : weeksBack === 1 ? "Last week" : `${weeksBack} weeks ago`;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -309,10 +545,7 @@ function AdminPage() {
             <span className="text-sm text-muted-foreground">Admin</span>
           </div>
           <button
-            onClick={() => {
-              sessionStorage.removeItem(SESSION_KEY);
-              setPassword(null);
-            }}
+            onClick={() => { sessionStorage.removeItem(SESSION_KEY); setPassword(null); }}
             className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition"
           >
             <LogOut className="h-4 w-4" />
@@ -323,101 +556,107 @@ function AdminPage() {
 
       <main className="mx-auto max-w-6xl px-6 py-10">
 
-        {/* Toolbar */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-8">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Review & Send</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Select exactly 3 articles, edit summaries if needed, then send.
-            </p>
-          </div>
-
-          {/* Week navigator */}
-          <div className="flex items-center gap-2">
+        {/* Tabs */}
+        <div className="flex items-center gap-1 mb-8 border-b border-border">
+          {(["curator", "backlog"] as Tab[]).map((t) => (
             <button
-              onClick={() => setWeeksBack((w) => w + 1)}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-secondary/40 transition"
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-4 py-2.5 text-sm font-medium capitalize transition border-b-2 -mb-px ${
+                tab === t
+                  ? "border-foreground text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <ChevronLeft className="h-4 w-4" />
+              {t === "curator" ? "Curation" : "Backlog"}
             </button>
-            <span className="text-sm font-medium w-28 text-center">{weekLabel}</span>
-            <button
-              onClick={() => setWeeksBack((w) => Math.max(0, w - 1))}
-              disabled={weeksBack === 0}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-secondary/40 transition disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          ))}
         </div>
 
-        {/* Selection bar */}
-        <div className={`mb-6 flex items-center justify-between rounded-lg border px-5 py-3 transition ${
-          selected.size === MAX_SELECTED
-            ? "border-foreground bg-foreground/5"
-            : "border-border bg-secondary/20"
-        }`}>
-          <p className="text-sm">
-            <span className="font-semibold">{selected.size}</span>
-            <span className="text-muted-foreground"> / {MAX_SELECTED} articles selected</span>
-            {selected.size === MAX_SELECTED && (
-              <span className="ml-2 text-foreground font-medium">— ready to send</span>
-            )}
-          </p>
-          <button
-            onClick={handleSend}
-            disabled={selected.size !== MAX_SELECTED || sending}
-            className="inline-flex items-center gap-2 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {sending
-              ? <Loader2 className="h-4 w-4 animate-spin" />
-              : <Send className="h-4 w-4" />
-            }
-            {sending ? "Sending…" : "Send issue"}
-          </button>
-        </div>
-
-        {/* Articles grid */}
-        {loadingArticles ? (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="animate-pulse rounded-lg border border-border bg-background p-5">
-                <div className="flex gap-3">
-                  <div className="h-5 w-5 rounded border bg-muted shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-3 w-16 rounded bg-muted" />
-                    <div className="h-4 w-full rounded bg-muted" />
-                    <div className="h-4 w-3/4 rounded bg-muted" />
-                  </div>
-                </div>
-                <div className="mt-4 space-y-2 pl-8">
-                  <div className="h-3 w-full rounded bg-muted" />
-                  <div className="h-3 w-full rounded bg-muted" />
-                  <div className="h-3 w-2/3 rounded bg-muted" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : articles.length === 0 ? (
-          <div className="rounded-lg border border-border bg-secondary/40 px-6 py-16 text-center">
-            <p className="text-sm font-medium">No articles found for {weekLabel.toLowerCase()}.</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Try navigating to a different week.
-            </p>
-          </div>
+        {tab === "backlog" ? (
+          <BacklogView password={password} />
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {articles.map((article) => (
-              <AdminCard
-                key={article.id}
-                article={article}
-                selected={selected.has(article.id)}
-                selectionDisabled={selected.size >= MAX_SELECTED}
-                onToggle={toggleSelect}
-                onSave={handleSave}
+          <>
+            {/* Toolbar */}
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-8">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">Review & Send</h1>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Select exactly 3 articles, generate use cases, then send.
+                </p>
+              </div>
+
+              {/* Week navigator */}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setWeeksBack((w) => w + 1)}
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-secondary/40 transition"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="text-sm font-medium w-28 text-center">{weekLabel}</span>
+                <button
+                  onClick={() => setWeeksBack((w) => Math.max(0, w - 1))}
+                  disabled={weeksBack === 0}
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-secondary/40 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Selection / action bar */}
+            <div className="mb-6">
+              <SelectionBar
+                selectedCount={selected.size}
+                useCasesGenerated={useCasesGenerated}
+                generating={generating}
+                sending={sending}
+                onGenerate={handleGenerate}
+                onSend={handleSend}
               />
-            ))}
-          </div>
+            </div>
+
+            {/* Articles grid */}
+            {loadingArticles ? (
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="animate-pulse rounded-lg border border-border bg-background p-5">
+                    <div className="flex gap-3">
+                      <div className="h-5 w-5 rounded border bg-muted shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-3 w-16 rounded bg-muted" />
+                        <div className="h-4 w-full rounded bg-muted" />
+                        <div className="h-4 w-3/4 rounded bg-muted" />
+                        <div className="h-3 w-24 rounded bg-muted" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : articles.length === 0 ? (
+              <div className="rounded-lg border border-border bg-secondary/40 px-6 py-16 text-center">
+                <p className="text-sm font-medium">No articles found for {weekLabel.toLowerCase()}.</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Try navigating to a different week, or check that the cron scorer has run.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {articles.map((article) => (
+                  <AdminCard
+                    key={article.id}
+                    article={article}
+                    selected={selected.has(article.id)}
+                    selectionDisabled={selected.size >= MAX_SELECTED}
+                    onToggle={toggleSelect}
+                    useCaseText={useCases[article.id] ?? null}
+                    onUseCaseSaved={(id, val) => setUseCases((prev) => ({ ...prev, [id]: val }))}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>
