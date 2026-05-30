@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast, Toaster } from "sonner";
 import {
   Loader2, LogOut, Send, ChevronLeft, ChevronRight,
-  Check, ExternalLink, Pencil, X, Save, RefreshCw, Inbox,
+  Check, ExternalLink, Pencil, X, Save, RefreshCw, Inbox, Play,
 } from "lucide-react";
 import {
   verifyAdminPassword,
@@ -13,6 +13,10 @@ import {
   generateUseCases,
   saveUseCase,
   triggerEmailSend,
+  scrapeRSSFeeds,
+  summariseUnsummarisedArticles,
+  scoreUnScoredArticles,
+  triggerFullCron,
   type AdminArticle,
 } from "@/lib/admin.functions";
 
@@ -39,6 +43,160 @@ const MODE_COLORS: Record<string, string> = {
   framework: "bg-amber-100 text-amber-700",
   tool_comparison: "bg-emerald-100 text-emerald-700",
 };
+
+// ─── Pipeline control ─────────────────────────────────────────────────────────
+
+type StepStatus =
+  | { state: "idle" }
+  | { state: "running" }
+  | { state: "done"; message: string }
+  | { state: "error"; message: string };
+
+function StatusText({ status }: { status: StepStatus }) {
+  if (status.state === "idle")    return <span className="text-xs text-muted-foreground">Idle</span>;
+  if (status.state === "running") return <span className="text-xs text-muted-foreground animate-pulse">Running…</span>;
+  if (status.state === "done")    return <span className="text-xs text-emerald-600 font-medium">Done — {status.message}</span>;
+  return <span className="text-xs text-red-500">{status.message}</span>;
+}
+
+function StepRow({ label, status, onRun }: { label: string; status: StepStatus; onRun: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-5 py-4">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium">{label}</p>
+        <div className="mt-0.5"><StatusText status={status} /></div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {status.state === "error" && (
+          <button
+            onClick={onRun}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium transition hover:bg-secondary/40"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Retry
+          </button>
+        )}
+        <button
+          onClick={onRun}
+          disabled={status.state === "running"}
+          className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background transition hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {status.state === "running"
+            ? <Loader2 className="h-3 w-3 animate-spin" />
+            : <Play className="h-3 w-3 fill-current" />}
+          {status.state === "running" ? "Running…" : "Run"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PipelineControl({ password, onComplete }: { password: string; onComplete: () => void }) {
+  const runScrape    = useServerFn(scrapeRSSFeeds);
+  const runSummarise = useServerFn(summariseUnsummarisedArticles);
+  const runScore     = useServerFn(scoreUnScoredArticles);
+  const runFull      = useServerFn(triggerFullCron);
+
+  const [scrapeStatus,    setScrapeStatus]    = useState<StepStatus>({ state: "idle" });
+  const [summariseStatus, setSummariseStatus] = useState<StepStatus>({ state: "idle" });
+  const [scoreStatus,     setScoreStatus]     = useState<StepStatus>({ state: "idle" });
+  const [fullStatus,      setFullStatus]      = useState<StepStatus>({ state: "idle" });
+
+  const handleScrape = async () => {
+    setScrapeStatus({ state: "running" });
+    try {
+      const r = await runScrape({ data: { password } });
+      setScrapeStatus({ state: "done", message: `${r.saved} saved, ${r.skipped} skipped` });
+      toast.success(`Scrape complete — ${r.saved} saved`);
+      onComplete();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed";
+      setScrapeStatus({ state: "error", message });
+      toast.error("Scrape failed.");
+    }
+  };
+
+  const handleSummarise = async () => {
+    setSummariseStatus({ state: "running" });
+    try {
+      const r = await runSummarise({ data: { password } });
+      setSummariseStatus({ state: "done", message: `${r.summarised} summarised, ${r.failed} failed` });
+      toast.success(`Summarise complete — ${r.summarised} summarised`);
+      onComplete();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed";
+      setSummariseStatus({ state: "error", message });
+      toast.error("Summarise failed.");
+    }
+  };
+
+  const handleScore = async () => {
+    setScoreStatus({ state: "running" });
+    try {
+      const r = await runScore({ data: { password } });
+      setScoreStatus({ state: "done", message: `${r.scored} scored, ${r.failed} failed` });
+      toast.success(`Scoring complete — ${r.scored} scored`);
+      onComplete();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed";
+      setScoreStatus({ state: "error", message });
+      toast.error("Scoring failed.");
+    }
+  };
+
+  const handleFull = async () => {
+    setFullStatus({ state: "running" });
+    setScrapeStatus({ state: "idle" });
+    setSummariseStatus({ state: "idle" });
+    setScoreStatus({ state: "idle" });
+    try {
+      const r = await runFull({ data: { password } });
+      setFullStatus({
+        state: "done",
+        message: `${r.saved} saved · ${r.summarised} summarised · ${r.scored} scored`,
+      });
+      toast.success("Full pipeline complete.");
+      onComplete();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed";
+      setFullStatus({ state: "error", message });
+      toast.error("Pipeline failed.");
+    }
+  };
+
+  return (
+    <div className="mb-8 rounded-lg border border-border bg-background overflow-hidden">
+      <div className="px-5 py-3 border-b border-border bg-secondary/20">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Pipeline Control
+        </h2>
+      </div>
+      <div className="divide-y divide-border">
+        <StepRow label="Step 1: Scrape RSS feeds"               status={scrapeStatus}    onRun={handleScrape} />
+        <StepRow label="Step 2: Summarise unsummarised articles" status={summariseStatus} onRun={handleSummarise} />
+        <StepRow label="Step 3: Score unscored articles"        status={scoreStatus}     onRun={handleScore} />
+        <div className="flex items-center justify-between gap-4 px-5 py-4">
+          <div className="min-w-0">
+            <StatusText status={fullStatus} />
+          </div>
+          <button
+            onClick={handleFull}
+            disabled={fullStatus.state === "running"}
+            className="inline-flex items-center gap-2 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          >
+            {fullStatus.state === "running" ? (
+              <><Loader2 className="h-4 w-4 animate-spin" /> Running…</>
+            ) : fullStatus.state === "error" ? (
+              <><RefreshCw className="h-4 w-4" /> Retry full pipeline</>
+            ) : (
+              <>Run full pipeline (all steps)</>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
@@ -454,6 +612,7 @@ function AdminPage() {
   const [password, setPassword] = useState<string | null>(null);
   const [articles, setArticles] = useState<AdminArticle[]>([]);
   const [weeksBack, setWeeksBack] = useState(0);
+  const [refreshCount, setRefreshCount] = useState(0);
   const [loadingArticles, setLoadingArticles] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [useCases, setUseCases] = useState<Record<string, string>>({});
@@ -479,7 +638,7 @@ function AdminPage() {
       .then(setArticles)
       .catch(() => toast.error("Failed to load articles."))
       .finally(() => setLoadingArticles(false));
-  }, [password, weeksBack]);
+  }, [password, weeksBack, refreshCount]);
 
   if (!password) return <LoginScreen onSuccess={setPassword} />;
 
@@ -555,6 +714,12 @@ function AdminPage() {
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-10">
+
+        {/* Pipeline control */}
+        <PipelineControl
+          password={password}
+          onComplete={() => setRefreshCount((c) => c + 1)}
+        />
 
         {/* Tabs */}
         <div className="flex items-center gap-1 mb-8 border-b border-border">
