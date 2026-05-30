@@ -16,6 +16,7 @@ export interface AdminArticle {
   score_reason: string | null;
   suggested_mode: string | null;
   pm_use_case: string | null;
+  why_it_matters: string | null;
   backlog_status: string | null;
 }
 
@@ -43,7 +44,7 @@ export const fetchAdminArticles = createServerFn({ method: "POST" })
 
     const { data: rows, error } = await supabaseAdmin
       .from("articles")
-      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, backlog_status")
+      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, why_it_matters, backlog_status")
       .gte("published_at", since.toISOString())
       .lte("published_at", until.toISOString())
       .gte("score", 5)
@@ -186,6 +187,98 @@ export const saveUseCase = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+// ─── Generate "why it matters" bullets ───────────────────────────────────────
+
+function buildWhyItMattersPrompt(title: string, source: string, content: string): string {
+  return `You are writing opinionated, PM-focused bullets about why a news item matters.
+
+For the article below, write 2-3 bullet points that explain why this matters
+specifically for Product Managers. Be opinionated, not neutral. Focus on:
+- What does this change for PM workflows or thinking?
+- What's the practical implication (not the hype)?
+- What should PMs be aware of or change because of this?
+
+Keep each bullet to 1 sentence. Start with action-oriented language.
+
+Examples of good "why it matters" bullets:
+- "Most PRD reviews catch surface-level gaps — extended thinking goes deeper"
+- "Defaulting to one AI tool for everything leaves capability on the table"
+- "Most AI agent features fail not because the model was wrong but because the PM didn't design for when it would be wrong"
+
+Examples of bad "why it matters" bullets:
+- "This model is very capable" (neutral, not opinionated)
+- "Think about how this could change your roadmap" (hand-wavy)
+- "OpenAI shipped a new feature" (just repeating the news)
+
+Return ONLY the 2-3 bullets as a plain text string, one per line, each starting with "•".
+No preamble, no markdown.
+
+ARTICLE
+Title: ${title}
+Source: ${source}
+Content: ${content}`;
+}
+
+export const generateWhyItMatters = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => {
+    const schema = z.object({ articleIds: z.array(z.string().uuid()) });
+    return schema.parse(input);
+  })
+  .handler(async ({ data }) => {
+    const { data: rows, error } = await supabaseAdmin
+      .from("articles")
+      .select("id, title, source, raw_content")
+      .in("id", data.articleIds);
+
+    if (error || !rows?.length) throw new Error("Failed to fetch articles for why-it-matters generation.");
+
+    const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY ?? "";
+
+    const results: Array<{ id: string; why_it_matters: string }> = [];
+
+    await Promise.all(
+      rows.map(async (article) => {
+        const res = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": ANTHROPIC_API_KEY,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: "claude-haiku-4-5-20251001",
+            max_tokens: 300,
+            messages: [{
+              role: "user",
+              content: buildWhyItMattersPrompt(
+                article.title ?? "",
+                article.source ?? "",
+                article.raw_content ?? ""
+              ),
+            }],
+          }),
+        });
+
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          throw new Error(err?.error?.message ?? `Claude API error ${res.status} for article ${article.id}`);
+        }
+
+        const json = (await res.json()) as { content?: Array<{ text: string }> };
+        const why_it_matters = json.content?.[0]?.text?.trim() ?? "";
+
+        await supabaseAdmin
+          .from("articles")
+          .update({ why_it_matters })
+          .eq("id", article.id);
+
+        results.push({ id: article.id, why_it_matters });
+      })
+    );
+
+    return results;
+  });
+
 // ─── Fetch backlog articles ───────────────────────────────────────────────────
 
 export const fetchBacklogArticles = createServerFn({ method: "POST" })
@@ -196,7 +289,7 @@ export const fetchBacklogArticles = createServerFn({ method: "POST" })
 
     const { data: rows, error } = await supabaseAdmin
       .from("articles")
-      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, backlog_status")
+      .select("id, title, url, source, published_at, summary, raw_content, score, score_reason, suggested_mode, pm_use_case, why_it_matters, backlog_status")
       .gte("published_at", twoWeeksAgo.toISOString())
       .gte("score", 7)
       .is("sent_at", null)
@@ -213,33 +306,38 @@ function buildEmailHtml(articles: AdminArticle[], siteUrl: string): string {
     day: "numeric", month: "long", year: "numeric",
   });
 
-  const articleBlocks = articles.map((a) => `
+  const articleBlocks = articles.map((a) => {
+    const useCaseLines = (a.pm_use_case ?? "").split("\n").filter(Boolean);
+    const useCaseHeadline = useCaseLines[0] ?? "";
+    const useCaseBody = useCaseLines.slice(1).join("<br/>");
+    return `
     <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:32px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
       <tr>
         <td style="padding:24px;">
-          <p style="margin:0 0 6px 0;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#6b7280;">
-            ${a.source}
-          </p>
           <h2 style="margin:0 0 16px 0;font-size:18px;font-weight:600;line-height:1.4;color:#111827;">
-            ${a.title}
+            ${useCaseHeadline}
           </h2>
-          <div style="font-size:14px;line-height:1.7;color:#374151;">
-            ${(a.summary ?? "")
-              .split("\n")
-              .filter(Boolean)
-              .map((line) => `<p style="margin:0 0 8px 0;padding-left:16px;border-left:2px solid #e5e7eb;">
-                ${line.replace(/^[•\-\*]\s*/, "")}
-              </p>`)
-              .join("")}
+          <div style="font-size:14px;line-height:1.7;color:#374151;margin-bottom:16px;">
+            ${useCaseBody}
           </div>
-          <p style="margin:16px 0 0 0;">
+          <div style="background:#f9fafb;border-left:2px solid #e5e7eb;padding:12px 16px;margin:16px 0;font-size:13px;line-height:1.6;color:#374151;">
+            <p style="margin:0 0 8px 0;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#6b7280;">
+              Why it matters
+            </p>
+            ${(a.why_it_matters ?? "").split("\n").filter(Boolean).map((line) => `
+            <p style="margin:0 0 6px 0;padding-left:12px;">
+              ${line.replace(/^[•\-\*]\s*/, "")}
+            </p>`).join("")}
+          </div>
+          <p style="margin:0;">
             <a href="${a.url}" style="font-size:13px;font-weight:500;color:#111827;text-decoration:none;">
               Read full article →
             </a>
           </p>
         </td>
       </tr>
-    </table>`).join("");
+    </table>`;
+  }).join("");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -283,9 +381,11 @@ function buildEmailText(articles: AdminArticle[], siteUrl: string): string {
   const issueDate = new Date().toLocaleDateString("en-GB", {
     day: "numeric", month: "long", year: "numeric",
   });
-  const blocks = articles.map((a, i) =>
-    `${i + 1}. ${a.title} (${a.source})\n${a.summary ?? ""}\n\nRead more: ${a.url}`
-  ).join("\n\n---\n\n");
+  const blocks = articles.map((a, i) => {
+    const useCase = a.pm_use_case ?? "";
+    const whyItMatters = a.why_it_matters ?? "";
+    return `${i + 1}. ${useCase}\n\nWhy it matters:\n${whyItMatters}\n\nRead more: ${a.url}`;
+  }).join("\n\n---\n\n");
 
   return `AI Pulse for PMs — ${issueDate}\n\n${blocks}\n\n---\nBrowse past issues: ${siteUrl}/issues\nUnsubscribe: ${siteUrl}/unsubscribe`;
 }
@@ -308,10 +408,23 @@ export const triggerEmailSend = createServerFn({ method: "POST" })
     // Fetch the selected articles
     const { data: rows, error: fetchError } = await supabaseAdmin
       .from("articles")
-      .select("id, title, url, source, published_at, summary, raw_content")
+      .select("id, title, url, source, published_at, summary, raw_content, pm_use_case, why_it_matters")
       .in("id", data.articleIds);
 
     if (fetchError || !rows?.length) throw new Error("Failed to fetch selected articles.");
+
+    // Backfill why_it_matters for any articles missing it
+    const missingWhyIds = rows
+      .filter((a) => !a.pm_use_case || !a.why_it_matters)
+      .map((a) => a.id);
+
+    if (missingWhyIds.length) {
+      const backfilled = await generateWhyItMatters({ data: { articleIds: missingWhyIds } });
+      for (const { id, why_it_matters } of backfilled) {
+        const row = rows.find((r) => r.id === id);
+        if (row) row.why_it_matters = why_it_matters;
+      }
+    }
 
     // Fetch confirmed subscribers
     const { data: subscribers, error: subError } = await supabaseAdmin
