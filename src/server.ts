@@ -13,6 +13,7 @@ interface Env {
   RESEND_API_KEY: string;
   EMAIL_FROM: string;
   SITE_URL: string;
+  CRON_SECRET: string;
 }
 
 type ServerEntry = {
@@ -71,6 +72,31 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/api/trigger-cron") {
+      const typedEnv = env as Env;
+      const secret = url.searchParams.get("secret");
+      if (!secret || secret !== typedEnv.CRON_SECRET) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      try {
+        await scheduledHandler(typedEnv as Parameters<typeof scheduledHandler>[0]);
+        return new Response(JSON.stringify({ ok: true, message: "Cron pipeline triggered successfully" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: (err as Error).message }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+    }
+
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
