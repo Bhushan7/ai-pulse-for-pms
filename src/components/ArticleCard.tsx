@@ -31,7 +31,7 @@ export function ArticleCard({ article, onClick }: ArticleCardProps) {
           {new Date(article.publishedAt).toLocaleDateString()}
         </span>
         <span className="text-sm font-medium text-foreground">
-          Summarise →
+          Read more →
         </span>
       </div>
     </article>
