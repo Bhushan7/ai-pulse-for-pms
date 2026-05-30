@@ -143,6 +143,49 @@ async function fetchUnsummarised(env: Env): Promise<DbArticle[]> {
   return res.json() as Promise<DbArticle[]>;
 }
 
+async function fetchUnscored(env: Env): Promise<DbArticle[]> {
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+  const since = sevenDaysAgo.toISOString();
+
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/articles?score=is.null&published_at=gte.${encodeURIComponent(since)}&select=id,title,source,raw_content`,
+    {
+      headers: {
+        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    }
+  );
+  if (!res.ok) {
+    console.error("[cron] Failed to fetch unscored articles:", await res.text());
+    return [];
+  }
+  return res.json() as Promise<DbArticle[]>;
+}
+
+async function saveScore(
+  env: Env,
+  id: string,
+  score: number,
+  score_reason: string,
+  suggested_mode: string,
+  backlog_status: string
+): Promise<void> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles?id=eq.${id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({ score, score_reason, suggested_mode, backlog_status }),
+  });
+  if (!res.ok) {
+    console.error(`[cron] Failed to save score for ${id}:`, await res.text());
+  }
+}
+
 async function saveSummary(env: Env, id: string, summary: string): Promise<void> {
   const res = await fetch(
     `${env.SUPABASE_URL}/rest/v1/articles?id=eq.${id}`,
@@ -164,6 +207,7 @@ async function saveSummary(env: Env, id: string, summary: string): Promise<void>
 // ─── Claude summariser ────────────────────────────────────────────────────────
 
 const CLAUDE_MODEL = "claude-sonnet-4-5";
+const CLAUDE_SCORING_MODEL = "claude-haiku-4-5-20251001";
 
 function buildPrompt(title: string, content: string): string {
   return `You are a concise news summarizer for Product Managers. Summarize the article below into exactly 3–5 bullet points.
@@ -216,13 +260,156 @@ async function summariseArticle(
   }
 }
 
+interface ScoringResponse {
+  actionability_score: number;
+  specificity_score: number;
+  universality_score: number;
+  final_score: number;
+  score_reason: string;
+  suggested_mode: string;
+}
+
+function buildScoringPrompt(title: string, source: string, content: string): string {
+  return `You are an article scoring system for a PM newsletter. Your job is to evaluate
+whether each article has a practical, actionable use case for Product Managers.
+
+SCORING DIMENSIONS
+You will score each article 1-10 across three dimensions. Use this rubric:
+
+1. ACTIONABILITY (50% weight)
+   - Can a PM fire up Claude/ChatGPT/Notion AI right now and apply this?
+   - 9-10: Concrete action a PM can take today (a prompt, a workflow, a framework)
+   - 7-8: Clear application path but requires some setup/interpretation
+   - 5-6: Useful concept but application is vague or multi-step
+   - 1-4: Interesting but not actionable for most PMs
+
+2. SPECIFICITY (30% weight)
+   - Is the use case concrete or hand-wavy?
+   - 9-10: Specific tool, prompt, workflow, or framework with clear steps
+   - 7-8: Mostly concrete with minor ambiguity
+   - 5-6: General idea but lacks concrete detail
+   - 1-4: Hand-wavy ("think about this", "keep this in mind")
+
+3. UNIVERSALITY (20% weight)
+   - How useful is this to most PMs versus niche PMs?
+   - 9-10: 80%+ of PMs would find this useful
+   - 7-8: 50-80% of PMs would find this useful
+   - 5-6: 30-50% of PMs would find this useful
+   - 1-4: <30% of PMs would find this useful (very niche)
+
+FINAL SCORE CALCULATION
+- Score each dimension (1-10)
+- Apply weights: (Actionability × 0.5) + (Specificity × 0.3) + (Universality × 0.2)
+- Round to nearest integer
+- Final score range: 1-10
+
+MODE SELECTION
+After scoring, assign ONE of these modes based on which best fits the article's
+strongest use case:
+
+- prompt: A specific prompt or prompting technique PMs can copy-paste tomorrow
+- workflow: A workflow or process change PMs can implement immediately
+- framework: A decision framework, rubric, or mental model PMs can apply
+- tool_comparison: A comparison of 2+ tools on a specific PM task (head-to-head)
+
+OUTPUT FORMAT
+Return ONLY valid JSON, no other text:
+
+{
+  "actionability_score": <1-10>,
+  "specificity_score": <1-10>,
+  "universality_score": <1-10>,
+  "final_score": <1-10>,
+  "score_reason": "<one sentence explaining the score>",
+  "suggested_mode": "<prompt|workflow|framework|tool_comparison>"
+}
+
+ARTICLE TO SCORE
+Title: ${title}
+Source: ${source}
+Content: ${content}`;
+}
+
+async function scoreArticle(env: Env, article: DbArticle): Promise<ScoringResponse | null> {
+  if (!article.raw_content?.trim()) return null;
+
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": env.ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: CLAUDE_SCORING_MODEL,
+        max_tokens: 512,
+        messages: [
+          {
+            role: "user",
+            content: buildScoringPrompt(article.title, article.source, article.raw_content),
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(err?.error?.message ?? `HTTP ${res.status}`);
+    }
+
+    const json = (await res.json()) as { content?: Array<{ text: string }> };
+    const raw = json.content?.[0]?.text ?? "";
+    return JSON.parse(raw.trim()) as ScoringResponse;
+  } catch (err) {
+    console.error(`[cron] Score failed for "${article.title}":`, (err as Error).message);
+    return null;
+  }
+}
+
+async function scoreArticles(env: Env): Promise<{ scored: number; failed: number }> {
+  const unscored = await fetchUnscored(env);
+  console.log(`[cron] Articles to score: ${unscored.length}`);
+
+  let scored = 0;
+  let failed = 0;
+  const BATCH = 5;
+
+  for (let i = 0; i < unscored.length; i += BATCH) {
+    const batch = unscored.slice(i, i + BATCH);
+    const results = await Promise.all(batch.map((a) => scoreArticle(env, a)));
+
+    for (let j = 0; j < batch.length; j++) {
+      const article = batch[j];
+      const result = results[j];
+      if (result) {
+        const backlog_status = result.final_score >= 7 ? "eligible" : "ineligible";
+        await saveScore(
+          env,
+          article.id,
+          result.final_score,
+          result.score_reason,
+          result.suggested_mode,
+          backlog_status
+        );
+        scored++;
+      } else {
+        failed++;
+      }
+    }
+  }
+
+  return { scored, failed };
+}
+
 // ─── Main scheduled handler ───────────────────────────────────────────────────
 
 export async function scheduledHandler(env: Env): Promise<void> {
-  console.log("[cron] Starting weekly scrape + summarise pipeline");
+  console.log("[cron] Starting weekly scrape + summarise + score pipeline");
 
   // ── Step 1: Scrape all RSS feeds ──────────────────────────────────────────
-  console.log("[cron] Step 1/3 — Scraping RSS feeds");
+  console.log("[cron] Step 1/4 — Scraping RSS feeds");
   const allArticles: RawArticle[] = [];
   for (const source of SOURCES) {
     const articles = await parseFeed(source);
@@ -232,12 +419,12 @@ export async function scheduledHandler(env: Env): Promise<void> {
   console.log(`[cron] Total fetched: ${allArticles.length}`);
 
   // ── Step 2: Upsert to Supabase ────────────────────────────────────────────
-  console.log("[cron] Step 2/3 — Upserting to Supabase");
+  console.log("[cron] Step 2/4 — Upserting to Supabase");
   const { saved, skipped } = await upsertArticles(env, allArticles);
   console.log(`[cron] Upsert done — saved: ${saved}, skipped: ${skipped}`);
 
   // ── Step 3: Summarise articles that have no summary yet ───────────────────
-  console.log("[cron] Step 3/3 — Summarising new articles");
+  console.log("[cron] Step 3/4 — Summarising new articles");
   const unsummarised = await fetchUnsummarised(env);
   console.log(`[cron] Articles to summarise: ${unsummarised.length}`);
 
@@ -254,9 +441,12 @@ export async function scheduledHandler(env: Env): Promise<void> {
     }
   }
 
-  console.log(
-    `[cron] Pipeline complete — summarised: ${summarised}, failed: ${summariseFailed}`
-  );
+  console.log(`[cron] Summarisation done — summarised: ${summarised}, failed: ${summariseFailed}`);
+
+  // ── Step 4: Score articles for PM use case strength ───────────────────────
+  console.log("[cron] Step 4/4 — Scoring articles for PM relevance");
+  const { scored, failed: scoreFailed } = await scoreArticles(env);
+  console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
 }
 
 // ─── XML helpers ─────────────────────────────────────────────────────────────
