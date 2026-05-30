@@ -1,15 +1,17 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
+"$schema": "node_modules/wrangler/config-schema.json",
   "name": "ai-pulse-for-pms",
   "compatibility_date": "2025-09-24",
   "compatibility_flags": ["nodejs_compat"],
   "main": "src/server.ts",
+  
+  "limits": {
+    "cpu_ms": 30000
+  },
 
   "triggers": {
     "crons": [
-      // Sunday 06:00 UTC — scrape + summarise
       "0 6 * * 7",
-      // Sunday 18:00 UTC — send weekly email to confirmed subscribers
       "0 18 * * 7"
     ]
   }
