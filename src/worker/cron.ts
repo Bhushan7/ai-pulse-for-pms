@@ -429,47 +429,54 @@ async function scoreArticlesBatch(env: Env, articles: DbArticle[]): Promise<{ sc
 export async function scheduledHandler(env: Env): Promise<void> {
   console.log("[cron] Starting weekly scrape + summarise + score pipeline");
 
-  // ── Step 1: Scrape all RSS feeds ──────────────────────────────────────────
-  console.log("[cron] Step 1/4 — Scraping RSS feeds");
+  // ── Step 1+2: Scrape RSS feeds and upsert ────────────────────────────────
+  console.log("[cron] Step 1+2/4 — Scraping RSS feeds and upserting");
+  const { saved, skipped } = await runScrapeAndUpsert(env);
+  console.log(`[cron] Scrape+upsert done — saved: ${saved}, skipped: ${skipped}`);
+
+  // ── Step 3: Summarise ─────────────────────────────────────────────────────
+  console.log("[cron] Step 3/4 — Summarising new articles");
+  const { summarised, failed: summariseFailed } = await runSummarise(env);
+  console.log(`[cron] Summarisation done — summarised: ${summarised}, failed: ${summariseFailed}`);
+
+  // ── Step 4: Score ─────────────────────────────────────────────────────────
+  console.log("[cron] Step 4/4 — Scoring articles for PM relevance");
+  const { scored, failed: scoreFailed } = await runScore(env);
+  console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
+}
+
+// ─── Exported step helpers (used by admin panel) ─────────────────────────────
+
+export type CronEnv = Env;
+
+export async function runScrapeAndUpsert(env: Env): Promise<{ saved: number; skipped: number }> {
   const allArticles: RawArticle[] = [];
   for (const source of SOURCES) {
     const articles = await parseFeed(source);
-    console.log(`[cron]   ${source.name}: ${articles.length} articles`);
     allArticles.push(...articles);
   }
-  console.log(`[cron] Total fetched: ${allArticles.length}`);
+  return upsertArticles(env, allArticles);
+}
 
-  // ── Step 2: Upsert to Supabase ────────────────────────────────────────────
-  console.log("[cron] Step 2/4 — Upserting to Supabase");
-  const { saved, skipped } = await upsertArticles(env, allArticles);
-  console.log(`[cron] Upsert done — saved: ${saved}, skipped: ${skipped}`);
-
-  // ── Step 3: Summarise articles that have no summary yet ───────────────────
-  console.log("[cron] Step 3/4 — Summarising new articles");
+export async function runSummarise(env: Env): Promise<{ summarised: number; failed: number }> {
   const unsummarised = await fetchUnsummarised(env);
-  console.log(`[cron] Articles to summarise: ${unsummarised.length}`);
-
   let summarised = 0;
-  let summariseFailed = 0;
-
+  let failed = 0;
   for (const article of unsummarised) {
     const summary = await summariseArticle(env, article);
     if (summary) {
       await saveSummary(env, article.id, summary);
       summarised++;
     } else {
-      summariseFailed++;
+      failed++;
     }
   }
+  return { summarised, failed };
+}
 
-  console.log(`[cron] Summarisation done — summarised: ${summarised}, failed: ${summariseFailed}`);
-
-  // ── Step 4: Score articles for PM use case strength ───────────────────────
-  console.log("[cron] Step 4/4 — Scoring articles for PM relevance");
+export async function runScore(env: Env): Promise<{ scored: number; failed: number }> {
   const unscored = await fetchUnscored(env);
-  console.log(`[cron] Articles to score: ${unscored.length}`);
-  const { scored, failed: scoreFailed } = await scoreArticlesBatch(env, unscored);
-  console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
+  return scoreArticlesBatch(env, unscored);
 }
 
 // ─── XML helpers ─────────────────────────────────────────────────────────────
