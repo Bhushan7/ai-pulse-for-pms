@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { runScrapeAndUpsert, runSummarise, runScore } from "../worker/cron";
+import { getWorkerEnv } from "../server";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -468,11 +469,12 @@ export const triggerEmailSend = createServerFn({ method: "POST" })
 // ─── Cron pipeline triggers ───────────────────────────────────────────────────
 
 function buildCronEnv() {
+  const wEnv = getWorkerEnv();
   return {
-    SUPABASE_URL: process.env.SUPABASE_URL ?? "",
-    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? "",
-    CRON_SECRET: process.env.CRON_SECRET ?? "",
+    SUPABASE_URL: wEnv.SUPABASE_URL || process.env.SUPABASE_URL || "",
+    SUPABASE_SERVICE_ROLE_KEY: wEnv.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+    ANTHROPIC_API_KEY: wEnv.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || "",
+    CRON_SECRET: wEnv.CRON_SECRET || process.env.CRON_SECRET || "",
   };
 }
 

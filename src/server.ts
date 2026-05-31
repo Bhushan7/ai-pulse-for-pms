@@ -68,10 +68,19 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   return brandedErrorResponse();
 }
 
+// ─── Worker env accessor ──────────────────────────────────────────────────────
+
+let _workerEnv: Record<string, string> = {};
+
+export function getWorkerEnv() {
+  return _workerEnv;
+}
+
 // ─── Cloudflare Worker export ─────────────────────────────────────────────────
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    _workerEnv = env as unknown as Record<string, string>;
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/api/trigger-cron") {
@@ -133,6 +142,7 @@ export default {
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    _workerEnv = env as unknown as Record<string, string>;
     switch (event.cron) {
       // Sunday 06:00 UTC — scrape RSS + summarise (moved from Monday per PR#5)
       case "0 6 * * 7":
