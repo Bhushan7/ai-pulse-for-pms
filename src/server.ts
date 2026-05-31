@@ -97,6 +97,31 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/debug-feeds" && url.searchParams.get("secret") === (env as Env).CRON_SECRET) {
+      const { SOURCES } = await import("../api/scraper/sources.js");
+      const results = await Promise.all(
+        SOURCES.map(async (source) => {
+          try {
+            const res = await fetch(source.url, {
+              headers: { "User-Agent": "AI-Pulse-Bot/1.0" },
+              signal: AbortSignal.timeout(8_000),
+            });
+            const text = await res.text();
+            return {
+              name: source.name,
+              status: res.status,
+              preview: text.slice(0, 200),
+            };
+          } catch (err) {
+            return { name: source.name, status: "error", preview: (err as Error).message };
+          }
+        })
+      );
+      return new Response(JSON.stringify(results, null, 2), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
