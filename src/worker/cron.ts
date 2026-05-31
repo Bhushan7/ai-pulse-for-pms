@@ -108,17 +108,19 @@ async function upsertArticles(env: Env, articles: RawArticle[]): Promise<{ saved
   const CHUNK = 50;
   for (let i = 0; i < articles.length; i += CHUNK) {
     const chunk = articles.slice(i, i + CHUNK);
-    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles`, {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles?on_conflict=url`, {
       method: "POST",
       headers: supabaseHeaders(env),
       body: JSON.stringify(chunk),
     });
 
     if (res.ok) {
+      // When on_conflict=url, duplicates are silently skipped, so count all as "processed"
       saved += chunk.length;
     } else {
       const err = await res.text();
       console.error("[cron] Supabase upsert error:", err);
+      // Treat as skipped (either duplicate or other conflict)
       skipped += chunk.length;
     }
   }
