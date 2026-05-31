@@ -10,5 +10,12 @@
       "0 6 * * 7",
       "0 18 * * 7"
     ]
+  },
+
+  "observability": {
+    "logs": {
+      "enabled": false,
+      "invocation_logs": true
+    }
   }
 }
