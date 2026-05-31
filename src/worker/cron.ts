@@ -461,7 +461,9 @@ export async function runScrapeAndUpsert(env: Env): Promise<{ saved: number; ski
 }
 
 export async function runSummarise(env: Env): Promise<{ summarised: number; failed: number }> {
-  const unsummarised = await fetchUnsummarised(env);
+  const all = await fetchUnsummarised(env);
+  const unsummarised = all.slice(0, 20);
+  console.log(`[cron] Summarising ${unsummarised.length} of ${all.length} unsummarised articles`);
   let summarised = 0;
   let failed = 0;
   for (const article of unsummarised) {
