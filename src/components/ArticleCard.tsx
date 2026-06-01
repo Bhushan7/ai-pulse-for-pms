@@ -7,6 +7,7 @@ export interface Article {
   publishedAt: string;
   summary?: string;
   pmUseCase?: string;
+  whyItMatters?: string;
 }
 
 interface ArticleCardProps {

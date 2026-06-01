@@ -150,6 +150,23 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
           </div>
         )}
 
+        {/* Why it matters */}
+        {article.whyItMatters && (
+          <div
+            style={{
+              background: "#f0f9ff",
+              borderLeft: "3px solid #0ea5e9",
+              borderRadius: "0 8px 8px 0",
+              padding: "16px 20px",
+            }}
+          >
+            <p style={{ margin: "0 0 12px", fontSize: "11px", fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "#0ea5e9" }}>
+              Why it matters
+            </p>
+            {renderLines(article.whyItMatters)}
+          </div>
+        )}
+
         {/* Footer */}
         <div style={{ marginTop: "auto", paddingTop: "8px" }}>
           <a
