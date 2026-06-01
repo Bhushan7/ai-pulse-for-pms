@@ -1,9 +1,12 @@
 export interface Article {
+  id?: string;
   title: string;
   url: string;
   content: string;
   source: string;
   publishedAt: string;
+  summary?: string;
+  pmUseCase?: string;
 }
 
 interface ArticleCardProps {
@@ -11,7 +14,19 @@ interface ArticleCardProps {
   onClick: (article: Article) => void;
 }
 
+function summaryPreview(text: string): string {
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  const slice = lines.slice(0, 3);
+  const preview = slice.join("\n");
+  if (lines.length > 3 || preview.length > 150) {
+    return preview.slice(0, 150) + "...";
+  }
+  return preview;
+}
+
 export function ArticleCard({ article, onClick }: ArticleCardProps) {
+  const preview = summaryPreview(article.summary ?? article.content);
+
   return (
     <article
       onClick={() => onClick(article)}
@@ -23,8 +38,8 @@ export function ArticleCard({ article, onClick }: ArticleCardProps) {
       <h3 className="mt-2 text-lg font-semibold leading-snug tracking-tight">
         {article.title}
       </h3>
-      <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
-        {article.content}
+      <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+        {preview}
       </p>
       <div className="mt-auto flex items-center justify-between pt-5">
         <span className="text-xs text-muted-foreground">

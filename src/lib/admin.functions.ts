@@ -463,6 +463,13 @@ export const triggerEmailSend = createServerFn({ method: "POST" })
       res.ok ? sent++ : failed++;
     }
 
+    const { error: stampError } = await supabaseAdmin
+      .from("articles")
+      .update({ sent_at: new Date().toISOString() })
+      .in("id", data.articleIds);
+
+    if (stampError) console.error("Failed to stamp sent_at:", stampError.message);
+
     return { ok: true, sent, failed, message: `Sent to ${sent} subscriber${sent !== 1 ? "s" : ""}.` };
   });
 

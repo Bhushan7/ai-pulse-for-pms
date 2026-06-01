@@ -1,6 +1,26 @@
 import { useEffect } from "react";
 import type { Article } from "@/components/ArticleCard";
 
+function renderLines(text: string) {
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  return (
+    <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "10px" }}>
+      {lines.map((line, i) => {
+        const stripped = line.replace(/^[-•*]\s*/, "");
+        return (
+          <li
+            key={i}
+            style={{ display: "flex", gap: "10px", fontSize: "15px", lineHeight: 1.55, color: "#222" }}
+          >
+            <span style={{ flexShrink: 0, marginTop: "8px", width: "5px", height: "5px", borderRadius: "50%", background: "#999", display: "block" }} />
+            {stripped}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function ArticleModal({ article, onClose }: { article: Article | null; onClose: () => void }) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -20,7 +40,7 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
       })
     : null;
 
-  const lines = article.content.split("\n").filter((l) => l.trim() !== "");
+  const summaryText = article.summary ?? article.content;
 
   return (
     <>
@@ -103,26 +123,32 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
         {/* Divider */}
         <hr style={{ border: "none", borderTop: "1px solid #eee", margin: 0 }} />
 
-        {/* Content */}
-        <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "12px" }}>
-          {lines.map((line, i) => (
-            <li
-              key={i}
-              style={{
-                display: "flex",
-                gap: "10px",
-                fontSize: "15px",
-                lineHeight: 1.55,
-                color: "#222",
-              }}
-            >
-              <span style={{ flexShrink: 0, marginTop: "2px", width: "20px", height: "20px", borderRadius: "50%", background: "#f0f0f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700, color: "#555" }}>
-                {i + 1}
-              </span>
-              {line}
-            </li>
-          ))}
-        </ul>
+        {/* Summary */}
+        {summaryText && (
+          <div>
+            <p style={{ margin: "0 0 12px", fontSize: "11px", fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "#aaa" }}>
+              Summary
+            </p>
+            {renderLines(summaryText)}
+          </div>
+        )}
+
+        {/* PM Use Case */}
+        {article.pmUseCase && (
+          <div
+            style={{
+              background: "#f5f0ff",
+              borderLeft: "3px solid #7c3aed",
+              borderRadius: "0 8px 8px 0",
+              padding: "16px 20px",
+            }}
+          >
+            <p style={{ margin: "0 0 12px", fontSize: "11px", fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "#7c3aed" }}>
+              PM Use Case
+            </p>
+            {renderLines(article.pmUseCase)}
+          </div>
+        )}
 
         {/* Footer */}
         <div style={{ marginTop: "auto", paddingTop: "8px" }}>

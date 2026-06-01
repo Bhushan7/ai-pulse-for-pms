@@ -27,67 +27,45 @@ export const Route = createFileRoute("/")({
   }),
 });
 
-const SAMPLE_ISSUES: Article[] = [
-  {
-    source: "Model update",
-    title: "OpenAI releases new model with improved reasoning",
-    content:
-      "The new model trades a little speed for noticeably better multi-step reasoning. Early benchmarks show stronger performance on planning and code tasks. Pricing stays in line with the previous generation.",
-    url: "#",
-    publishedAt: new Date().toISOString(),
-  },
-  {
-    source: "Tooling",
-    title: "Anthropic ships native computer-use for agents",
-    content:
-      "Claude can now drive a real browser end-to-end with screenshots and clicks. Reliability is uneven but the affordance is new. Expect a wave of QA, research, and onboarding agents.",
-    url: "#",
-    publishedAt: new Date().toISOString(),
-  },
-  {
-    source: "Industry shift",
-    title: "Enterprise buyers start asking about 'model portability'",
-    content:
-      "Procurement teams are pushing vendors to avoid hard model lock-in. Abstraction layers and BYO-key are showing up in RFPs. This changes how you architect AI features for big customers.",
-    url: "#",
-    publishedAt: new Date().toISOString(),
-  },
-];
-
 type ArticleRow = {
+  id: string;
   title: string;
   url: string;
   source: string;
   published_at: string;
-  raw_content: string | null;
+  summary: string | null;
+  pm_use_case: string | null;
+  sent_at: string | null;
 };
 
 function Landing() {
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
 
-  const { data: liveArticles, isLoading, isError } = useQuery({
-    queryKey: ["articles"],
+  const { data: liveArticles, isLoading } = useQuery({
+    queryKey: ["articles", "sent"],
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase as any)
         .from("articles")
-        .select("title, url, source, published_at, raw_content")
-        .order("published_at", { ascending: false })
+        .select("id, title, url, source, published_at, summary, pm_use_case, sent_at")
+        .not("pm_use_case", "is", null)
+        .order("sent_at", { ascending: false })
         .limit(3) as { data: ArticleRow[] | null; error: unknown };
 
       if (error) throw error;
 
       return (data ?? []).map((row) => ({
+        id: row.id,
         title: row.title,
         url: row.url,
         source: row.source,
-        content: row.raw_content ?? "",
+        content: row.summary ?? "",
+        summary: row.summary ?? undefined,
+        pmUseCase: row.pm_use_case ?? undefined,
         publishedAt: row.published_at,
       })) satisfies Article[];
     },
   });
-
-  const displayArticles = isError || !liveArticles?.length ? SAMPLE_ISSUES : liveArticles;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -187,14 +165,14 @@ function Landing() {
         </div>
       </section>
 
-      {/* Sample issue */}
+      {/* This week's issue */}
       <section className="border-b border-border bg-secondary/40">
         <div className="mx-auto max-w-5xl px-6 py-20">
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            Here's what a typical issue looks like
+            This week's issue
           </h2>
           <p className="mt-2 text-muted-foreground">
-            Three stories. Each with a PM-shaped takeaway.
+            Sent to subscribers every Sunday. Here's what landed in their inbox.
           </p>
 
           <div className="mt-10 grid gap-6 md:grid-cols-3">
@@ -217,14 +195,20 @@ function Landing() {
                       <div className="h-3 w-20 rounded bg-muted" />
                     </div>
                   </div>
-                ))
-              : displayArticles.map((article) => (
+                )
+              : liveArticles?.length
+              ? liveArticles.map((article) => (
                   <ArticleCard
-                    key={article.title}
+                    key={article.id ?? article.title}
                     article={article}
                     onClick={setSelectedArticle}
                   />
-                ))}
+                ))
+              : (
+                  <div className="col-span-3 py-12 text-center text-muted-foreground">
+                    <p className="text-sm">No issue yet this week. Check back after Sunday.</p>
+                  </div>
+                )}
           </div>
         </div>
       </section>
