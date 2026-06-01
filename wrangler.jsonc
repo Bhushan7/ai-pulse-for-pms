@@ -5,8 +5,17 @@
   "compatibility_flags": ["nodejs_compat"],
   "main": "src/server.ts",
 
-  // PR#3: Weekly cron — every Monday at 06:00 UTC
   "triggers": {
-    "crons": ["0 6 * * 1"]
+    "crons": [
+      "0 6 * * 7",
+      "0 18 * * 7"
+    ]
+  },
+
+  "observability": {
+    "logs": {
+      "enabled": false,
+      "invocation_logs": true
+    }
   }
 }

@@ -25,7 +25,7 @@ export function SubscribeForm({ size = "default", buttonLabel = "Subscribe for f
       toast.success(
         res.alreadySubscribed
           ? "You're already on the list — first issue lands this Sunday."
-          : "You're in! First issue lands this Sunday."
+          : "Almost there! Check your email to confirm your subscription."
       );
       setEmail("");
     } catch (err) {
@@ -43,7 +43,7 @@ export function SubscribeForm({ size = "default", buttonLabel = "Subscribe for f
           size === "large" ? "max-w-md" : "max-w-md"
         }`}
       >
-        ✓ You're in! First issue lands this Sunday.
+        ✓ Check your email to confirm your subscription.
       </div>
     );
   }

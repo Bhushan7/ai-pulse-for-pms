@@ -1,43 +1,7 @@
-import { useEffect, useState, useCallback } from "react";
-import { summarizeArticle } from "@/lib/summarize";
+import { useEffect } from "react";
 import type { Article } from "@/components/ArticleCard";
 
-/**
- * ArticleModal
- *
- * Props:
- *   article: Article | null
- *   onClose: () => void
- */
 export function ArticleModal({ article, onClose }: { article: Article | null; onClose: () => void }) {
-  const [bullets, setBullets] = useState<string[]>([]);
-  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-
-  const fetchSummary = useCallback(async () => {
-    if (!article) return;
-    setStatus("loading");
-    setBullets([]);
-    setErrorMsg("");
-
-    try {
-      const result = await summarizeArticle({
-        data: { title: article.title, content: article.content },
-      });
-      setBullets(result);
-      setStatus("success");
-    } catch (err) {
-      setErrorMsg((err as Error).message ?? "Something went wrong.");
-      setStatus("error");
-    }
-  }, [article]);
-
-  // Fetch summary whenever a new article is selected
-  useEffect(() => {
-    if (article) fetchSummary();
-  }, [article, fetchSummary]);
-
-  // Close on Escape key
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -55,6 +19,8 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
         year: "numeric",
       })
     : null;
+
+  const lines = article.content.split("\n").filter((l) => l.trim() !== "");
 
   return (
     <>
@@ -137,63 +103,26 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
         {/* Divider */}
         <hr style={{ border: "none", borderTop: "1px solid #eee", margin: 0 }} />
 
-        {/* Summary section label */}
-        <p style={{ margin: 0, fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#aaa" }}>
-          AI Summary
-        </p>
-
-        {/* States */}
-        {status === "loading" && (
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", color: "#888", fontSize: "14px" }}>
-            <Spinner />
-            Summarizing…
-          </div>
-        )}
-
-        {status === "error" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            <p style={{ margin: 0, fontSize: "14px", color: "#c0392b" }}>
-              ⚠ {errorMsg}
-            </p>
-            <button
-              onClick={fetchSummary}
+        {/* Content */}
+        <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "12px" }}>
+          {lines.map((line, i) => (
+            <li
+              key={i}
               style={{
-                alignSelf: "flex-start",
-                padding: "8px 16px",
-                borderRadius: "8px",
-                border: "1px solid #ddd",
-                background: "#fff",
-                fontSize: "13px",
-                cursor: "pointer",
-                fontWeight: 600,
+                display: "flex",
+                gap: "10px",
+                fontSize: "15px",
+                lineHeight: 1.55,
+                color: "#222",
               }}
             >
-              Try again
-            </button>
-          </div>
-        )}
-
-        {status === "success" && (
-          <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "12px" }}>
-            {bullets.map((bullet, i) => (
-              <li
-                key={i}
-                style={{
-                  display: "flex",
-                  gap: "10px",
-                  fontSize: "15px",
-                  lineHeight: 1.55,
-                  color: "#222",
-                }}
-              >
-                <span style={{ flexShrink: 0, marginTop: "2px", width: "20px", height: "20px", borderRadius: "50%", background: "#f0f0f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700, color: "#555" }}>
-                  {i + 1}
-                </span>
-                {bullet}
-              </li>
-            ))}
-          </ul>
-        )}
+              <span style={{ flexShrink: 0, marginTop: "2px", width: "20px", height: "20px", borderRadius: "50%", background: "#f0f0f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700, color: "#555" }}>
+                {i + 1}
+              </span>
+              {line}
+            </li>
+          ))}
+        </ul>
 
         {/* Footer */}
         <div style={{ marginTop: "auto", paddingTop: "8px" }}>
@@ -219,25 +148,7 @@ export function ArticleModal({ article, onClose }: { article: Article | null; on
       <style>{`
         @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
         @keyframes slideUp { from { opacity: 0; transform: translate(-50%, -46%) } to { opacity: 1; transform: translate(-50%, -50%) } }
-        @keyframes spin { to { transform: rotate(360deg) } }
       `}</style>
     </>
-  );
-}
-
-function Spinner() {
-  return (
-    <span
-      style={{
-        display: "inline-block",
-        width: "16px",
-        height: "16px",
-        border: "2px solid #ddd",
-        borderTopColor: "#555",
-        borderRadius: "50%",
-        animation: "spin 0.7s linear infinite",
-        flexShrink: 0,
-      }}
-    />
   );
 }

@@ -10,9 +10,10 @@ import { SOURCES } from "../../api/scraper/sources.js";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface Env {
-  VITE_SUPABASE_URL: string;
+  SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   ANTHROPIC_API_KEY: string;
+  CRON_SECRET: string;
 }
 
 interface RawArticle {
@@ -107,17 +108,19 @@ async function upsertArticles(env: Env, articles: RawArticle[]): Promise<{ saved
   const CHUNK = 50;
   for (let i = 0; i < articles.length; i += CHUNK) {
     const chunk = articles.slice(i, i + CHUNK);
-    const res = await fetch(`${env.VITE_SUPABASE_URL}/rest/v1/articles`, {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles?on_conflict=url`, {
       method: "POST",
       headers: supabaseHeaders(env),
       body: JSON.stringify(chunk),
     });
 
     if (res.ok) {
+      // When on_conflict=url, duplicates are silently skipped, so count all as "processed"
       saved += chunk.length;
     } else {
       const err = await res.text();
       console.error("[cron] Supabase upsert error:", err);
+      // Treat as skipped (either duplicate or other conflict)
       skipped += chunk.length;
     }
   }
@@ -127,7 +130,7 @@ async function upsertArticles(env: Env, articles: RawArticle[]): Promise<{ saved
 
 async function fetchUnsummarised(env: Env): Promise<DbArticle[]> {
   const res = await fetch(
-    `${env.VITE_SUPABASE_URL}/rest/v1/articles?summary=is.null&raw_content=neq.&select=id,title,raw_content`,
+    `${env.SUPABASE_URL}/rest/v1/articles?summary=is.null&raw_content=neq.&select=id,title,raw_content`,
     {
       headers: {
         apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -142,9 +145,52 @@ async function fetchUnsummarised(env: Env): Promise<DbArticle[]> {
   return res.json() as Promise<DbArticle[]>;
 }
 
+async function fetchUnscored(env: Env): Promise<DbArticle[]> {
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+  const since = sevenDaysAgo.toISOString();
+
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/articles?score=is.null&published_at=gte.${encodeURIComponent(since)}&select=id,title,source,raw_content`,
+    {
+      headers: {
+        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    }
+  );
+  if (!res.ok) {
+    console.error("[cron] Failed to fetch unscored articles:", await res.text());
+    return [];
+  }
+  return res.json() as Promise<DbArticle[]>;
+}
+
+async function saveScore(
+  env: Env,
+  id: string,
+  score: number,
+  score_reason: string,
+  suggested_mode: string,
+  backlog_status: string
+): Promise<void> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/articles?id=eq.${id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({ score, score_reason, suggested_mode, backlog_status }),
+  });
+  if (!res.ok) {
+    console.error(`[cron] Failed to save score for ${id}:`, await res.text());
+  }
+}
+
 async function saveSummary(env: Env, id: string, summary: string): Promise<void> {
   const res = await fetch(
-    `${env.VITE_SUPABASE_URL}/rest/v1/articles?id=eq.${id}`,
+    `${env.SUPABASE_URL}/rest/v1/articles?id=eq.${id}`,
     {
       method: "PATCH",
       headers: {
@@ -163,6 +209,7 @@ async function saveSummary(env: Env, id: string, summary: string): Promise<void>
 // ─── Claude summariser ────────────────────────────────────────────────────────
 
 const CLAUDE_MODEL = "claude-sonnet-4-5";
+const CLAUDE_SCORING_MODEL = "claude-haiku-4-5-20251001";
 
 function buildPrompt(title: string, content: string): string {
   return `You are a concise news summarizer for Product Managers. Summarize the article below into exactly 3–5 bullet points.
@@ -215,47 +262,227 @@ async function summariseArticle(
   }
 }
 
+interface BatchScoringResponse {
+  article_index: number;
+  actionability_score: number;
+  specificity_score: number;
+  universality_score: number;
+  final_score: number;
+  score_reason: string;
+  suggested_mode: string;
+}
+
+function buildBatchScoringPrompt(articles: DbArticle[]): string {
+  const articleBlocks = articles
+    .map(
+      (a, i) =>
+        `Article ${i + 1}:\nTitle: ${a.title}\nSource: ${a.source}\nContent: ${a.raw_content}\n---`
+    )
+    .join("\n\n");
+
+  return `You are an article scoring system for a PM newsletter. Your job is to evaluate
+whether each article has a practical, actionable use case for Product Managers.
+
+SCORING DIMENSIONS
+You will score each article 1-10 across three dimensions. Use this rubric:
+
+1. ACTIONABILITY (50% weight)
+   - Can a PM fire up Claude/ChatGPT/Notion AI right now and apply this?
+   - 9-10: Concrete action a PM can take today (a prompt, a workflow, a framework)
+   - 7-8: Clear application path but requires some setup/interpretation
+   - 5-6: Useful concept but application is vague or multi-step
+   - 1-4: Interesting but not actionable for most PMs
+
+2. SPECIFICITY (30% weight)
+   - Is the use case concrete or hand-wavy?
+   - 9-10: Specific tool, prompt, workflow, or framework with clear steps
+   - 7-8: Mostly concrete with minor ambiguity
+   - 5-6: General idea but lacks concrete detail
+   - 1-4: Hand-wavy ("think about this", "keep this in mind")
+
+3. UNIVERSALITY (20% weight)
+   - How useful is this to most PMs versus niche PMs?
+   - 9-10: 80%+ of PMs would find this useful
+   - 7-8: 50-80% of PMs would find this useful
+   - 5-6: 30-50% of PMs would find this useful
+   - 1-4: <30% of PMs would find this useful (very niche)
+
+FINAL SCORE CALCULATION
+- Score each dimension (1-10)
+- Apply weights: (Actionability × 0.5) + (Specificity × 0.3) + (Universality × 0.2)
+- Round to nearest integer
+- Final score range: 1-10
+
+MODE SELECTION
+After scoring, assign ONE of these modes based on which best fits the article's
+strongest use case:
+
+- prompt: A specific prompt or prompting technique PMs can copy-paste tomorrow
+- workflow: A workflow or process change PMs can implement immediately
+- framework: A decision framework, rubric, or mental model PMs can apply
+- tool_comparison: A comparison of 2+ tools on a specific PM task (head-to-head)
+
+OUTPUT FORMAT
+Return ONLY a valid JSON array, no other text. Each object must include article_index (0-based):
+
+[
+  {
+    "article_index": 0,
+    "actionability_score": <1-10>,
+    "specificity_score": <1-10>,
+    "universality_score": <1-10>,
+    "final_score": <1-10>,
+    "score_reason": "<one sentence explaining the score>",
+    "suggested_mode": "<prompt|workflow|framework|tool_comparison>"
+  }
+]
+
+ARTICLES TO SCORE (${articles.length} articles):
+
+${articleBlocks}`;
+}
+
+async function scoreArticlesBatch(env: Env, articles: DbArticle[]): Promise<{ scored: number; failed: number }> {
+  const BATCH_SIZE = 10;
+  const totalBatches = Math.ceil(articles.length / BATCH_SIZE);
+  let scored = 0;
+  let failed = 0;
+
+  for (let i = 0; i < articles.length; i += BATCH_SIZE) {
+    const batchNum = Math.floor(i / BATCH_SIZE) + 1;
+    const batch = articles.slice(i, i + BATCH_SIZE);
+    const validBatch = batch.filter((a) => a.raw_content?.trim());
+
+    failed += batch.length - validBatch.length;
+
+    if (validBatch.length === 0) continue;
+
+    console.log(`[cron] Batch ${batchNum}/${totalBatches}: scoring ${validBatch.length} articles`);
+
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": env.ANTHROPIC_API_KEY,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: CLAUDE_SCORING_MODEL,
+          max_tokens: 2_048,
+          messages: [
+            {
+              role: "user",
+              content: buildBatchScoringPrompt(validBatch),
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        throw new Error(err?.error?.message ?? `HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as { content?: Array<{ text: string }> };
+      const raw = json.content?.[0]?.text ?? "";
+      const results = JSON.parse(raw.trim()) as BatchScoringResponse[];
+
+      const scoredIndices = new Set<number>();
+      for (const result of results) {
+        const article = validBatch[result.article_index];
+        if (!article) {
+          console.error(`[cron] Invalid article_index ${result.article_index} in batch ${batchNum}`);
+          failed++;
+          continue;
+        }
+        const backlog_status = result.final_score >= 7 ? "eligible" : "ineligible";
+        await saveScore(
+          env,
+          article.id,
+          result.final_score,
+          result.score_reason,
+          result.suggested_mode,
+          backlog_status
+        );
+        scoredIndices.add(result.article_index);
+        scored++;
+      }
+
+      const missing = validBatch.length - scoredIndices.size;
+      if (missing > 0) {
+        console.error(`[cron] Batch ${batchNum}/${totalBatches}: ${missing} articles had no score returned`);
+        failed += missing;
+      }
+
+      console.log(`[cron] Batch ${batchNum}/${totalBatches}: scored ${scoredIndices.size} articles`);
+    } catch (err) {
+      console.error(`[cron] Batch ${batchNum}/${totalBatches} failed:`, (err as Error).message);
+      failed += validBatch.length;
+    }
+  }
+
+  return { scored, failed };
+}
+
 // ─── Main scheduled handler ───────────────────────────────────────────────────
 
 export async function scheduledHandler(env: Env): Promise<void> {
-  console.log("[cron] Starting weekly scrape + summarise pipeline");
+  console.log("[cron] Starting weekly scrape + summarise + score pipeline");
 
-  // ── Step 1: Scrape all RSS feeds ──────────────────────────────────────────
-  console.log("[cron] Step 1/3 — Scraping RSS feeds");
+  // ── Step 1+2: Scrape RSS feeds and upsert ────────────────────────────────
+  console.log("[cron] Step 1+2/4 — Scraping RSS feeds and upserting");
+  const { saved, skipped } = await runScrapeAndUpsert(env);
+  console.log(`[cron] Scrape+upsert done — saved: ${saved}, skipped: ${skipped}`);
+
+  // ── Step 3: Summarise ─────────────────────────────────────────────────────
+  console.log("[cron] Step 3/4 — Summarising new articles");
+  const { summarised, failed: summariseFailed } = await runSummarise(env);
+  console.log(`[cron] Summarisation done — summarised: ${summarised}, failed: ${summariseFailed}`);
+
+  // ── Step 4: Score ─────────────────────────────────────────────────────────
+  console.log("[cron] Step 4/4 — Scoring articles for PM relevance");
+  const { scored, failed: scoreFailed } = await runScore(env);
+  console.log(`[cron] Pipeline complete — scored: ${scored}, failed: ${scoreFailed}`);
+}
+
+// ─── Exported step helpers (used by admin panel) ─────────────────────────────
+
+export type CronEnv = Env;
+
+export async function runScrapeAndUpsert(env: Env): Promise<{ saved: number; skipped: number }> {
   const allArticles: RawArticle[] = [];
   for (const source of SOURCES) {
     const articles = await parseFeed(source);
-    console.log(`[cron]   ${source.name}: ${articles.length} articles`);
     allArticles.push(...articles);
   }
-  console.log(`[cron] Total fetched: ${allArticles.length}`);
+  return upsertArticles(env, allArticles);
+}
 
-  // ── Step 2: Upsert to Supabase ────────────────────────────────────────────
-  console.log("[cron] Step 2/3 — Upserting to Supabase");
-  const { saved, skipped } = await upsertArticles(env, allArticles);
-  console.log(`[cron] Upsert done — saved: ${saved}, skipped: ${skipped}`);
-
-  // ── Step 3: Summarise articles that have no summary yet ───────────────────
-  console.log("[cron] Step 3/3 — Summarising new articles");
-  const unsummarised = await fetchUnsummarised(env);
-  console.log(`[cron] Articles to summarise: ${unsummarised.length}`);
-
+export async function runSummarise(env: Env): Promise<{ summarised: number; failed: number }> {
+  const all = await fetchUnsummarised(env);
+  const unsummarised = all.slice(0, 20);
+  console.log(`[cron] Summarising ${unsummarised.length} of ${all.length} unsummarised articles`);
   let summarised = 0;
-  let summariseFailed = 0;
-
+  let failed = 0;
   for (const article of unsummarised) {
     const summary = await summariseArticle(env, article);
     if (summary) {
       await saveSummary(env, article.id, summary);
       summarised++;
     } else {
-      summariseFailed++;
+      failed++;
     }
   }
+  return { summarised, failed };
+}
 
-  console.log(
-    `[cron] Pipeline complete — summarised: ${summarised}, failed: ${summariseFailed}`
-  );
+export async function runScore(env: Env): Promise<{ scored: number; failed: number }> {
+  const all = await fetchUnscored(env);
+  const unscored = all.slice(0, 20);
+  console.log(`[cron] Scoring ${unscored.length} of ${all.length} unscored articles`);
+  return scoreArticlesBatch(env, unscored);
 }
 
 // ─── XML helpers ─────────────────────────────────────────────────────────────
