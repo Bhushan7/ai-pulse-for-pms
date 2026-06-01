@@ -48,7 +48,6 @@ function Landing() {
       const { data, error } = await (supabase as any)
         .from("articles")
         .select("id, title, url, source, published_at, summary, pm_use_case, sent_at")
-        .not("sent_at", "is", null)
         .not("pm_use_case", "is", null)
         .order("sent_at", { ascending: false })
         .limit(3) as { data: ArticleRow[] | null; error: unknown };
