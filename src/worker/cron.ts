@@ -387,7 +387,13 @@ async function scoreArticlesBatch(env: Env, articles: DbArticle[]): Promise<{ sc
 
       const json = (await res.json()) as { content?: Array<{ text: string }> };
       const raw = json.content?.[0]?.text ?? "";
-      const results = JSON.parse(raw.trim()) as BatchScoringResponse[];
+      const cleaned = raw
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/```\s*$/i, "")
+        .trim();
+      const results = JSON.parse(cleaned) as BatchScoringResponse[];
 
       const scoredIndices = new Set<number>();
       for (const result of results) {
