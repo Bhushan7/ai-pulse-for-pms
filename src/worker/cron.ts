@@ -479,7 +479,9 @@ export async function runSummarise(env: Env): Promise<{ summarised: number; fail
 }
 
 export async function runScore(env: Env): Promise<{ scored: number; failed: number }> {
-  const unscored = await fetchUnscored(env);
+  const all = await fetchUnscored(env);
+  const unscored = all.slice(0, 20);
+  console.log(`[cron] Scoring ${unscored.length} of ${all.length} unscored articles`);
   return scoreArticlesBatch(env, unscored);
 }
 
