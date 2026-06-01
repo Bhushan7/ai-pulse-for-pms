@@ -195,8 +195,8 @@ function Landing() {
                       <div className="h-3 w-20 rounded bg-muted" />
                     </div>
                   </div>
-                )
-              : liveArticles?.length
+                ))
+              : liveArticles && liveArticles.length
               ? liveArticles.map((article) => (
                   <ArticleCard
                     key={article.id ?? article.title}
