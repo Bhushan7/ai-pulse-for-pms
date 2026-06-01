@@ -35,6 +35,7 @@ type ArticleRow = {
   published_at: string;
   summary: string | null;
   pm_use_case: string | null;
+  why_it_matters: string | null;
   sent_at: string | null;
 };
 
@@ -47,7 +48,7 @@ function Landing() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase as any)
         .from("articles")
-        .select("id, title, url, source, published_at, summary, pm_use_case, sent_at")
+        .select("id, title, url, source, published_at, summary, pm_use_case, why_it_matters, sent_at")
         .not("pm_use_case", "is", null)
         .order("sent_at", { ascending: false })
         .limit(3) as { data: ArticleRow[] | null; error: unknown };
@@ -62,6 +63,7 @@ function Landing() {
         content: row.summary ?? "",
         summary: row.summary ?? undefined,
         pmUseCase: row.pm_use_case ?? undefined,
+        whyItMatters: row.why_it_matters ?? undefined,
         publishedAt: row.published_at,
       })) satisfies Article[];
     },
