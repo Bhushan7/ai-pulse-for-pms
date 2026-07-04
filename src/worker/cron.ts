@@ -351,9 +351,27 @@ async function scoreArticlesBatch(env: Env, articles: DbArticle[]): Promise<{ sc
   for (let i = 0; i < articles.length; i += BATCH_SIZE) {
     const batchNum = Math.floor(i / BATCH_SIZE) + 1;
     const batch = articles.slice(i, i + BATCH_SIZE);
+    
+    // Separate empty and valid articles
     const validBatch = batch.filter((a) => a.raw_content?.trim());
+    const emptyBatch = batch.filter((a) => !a.raw_content?.trim());
 
-    failed += batch.length - validBatch.length;
+    // Auto-mark empty articles as ineligible with score 0
+    for (const article of emptyBatch) {
+      console.log(`[cron] Article "${article.title}" is empty, marking as ineligible`);
+      try {
+        await saveScore(
+          env,
+          article.id,
+          0,
+          "Skipped: Article has no content.",
+          "workflow",
+          "ineligible"
+        );
+      } catch (err) {
+        console.error(`[cron] Failed to auto-score empty article ${article.id}:`, (err as Error).message);
+      }
+    }
 
     if (validBatch.length === 0) continue;
 
@@ -463,7 +481,50 @@ export async function runScrapeAndUpsert(env: Env): Promise<{ saved: number; ski
     const articles = await parseFeed(source);
     allArticles.push(...articles);
   }
-  return upsertArticles(env, allArticles);
+
+  // De-duplicate by URL locally
+  const uniqueArticlesMap = new Map<string, RawArticle>();
+  for (const art of allArticles) {
+    uniqueArticlesMap.set(art.url, art);
+  }
+  const uniqueArticles = Array.from(uniqueArticlesMap.values());
+  const urls = uniqueArticles.map((art) => art.url);
+
+  // Find which ones already exist in Supabase
+  let existingUrls = new Set<string>();
+  try {
+    existingUrls = await fetchExistingUrls(env, urls);
+  } catch (err) {
+    console.error("[cron] Failed to fetch existing URLs:", (err as Error).message);
+  }
+
+  const newArticles = uniqueArticles.filter((art) => !existingUrls.has(art.url));
+  console.log(`[cron] Found ${newArticles.length} new articles out of ${uniqueArticles.length} scraped.`);
+
+  // Process empty articles among the new ones by fetching target pages
+  for (const art of newArticles) {
+    if (!art.raw_content.trim() && art.url) {
+      console.log(`[cron] Fetching full page content for new empty article: "${art.title}" (${art.url})`);
+      try {
+        const res = await fetch(art.url, {
+          headers: { "User-Agent": "AI-Pulse-Bot/1.0" },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (res.ok) {
+          const html = await res.text();
+          const cleanText = extractTextFromHtml(html);
+          art.raw_content = cleanText.slice(0, 8_000);
+          console.log(`[cron] Extracted ${art.raw_content.length} chars for "${art.title}"`);
+        } else {
+          console.error(`[cron] Failed to fetch page for "${art.title}": HTTP ${res.status}`);
+        }
+      } catch (err) {
+        console.error(`[cron] Error fetching page content for "${art.title}":`, (err as Error).message);
+      }
+    }
+  }
+
+  return upsertArticles(env, uniqueArticles);
 }
 
 export async function runSummarise(env: Env): Promise<{ summarised: number; failed: number }> {
@@ -510,9 +571,70 @@ function decodeEntities(str: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, " ");
 }
 
 function stripHtml(str: string): string {
   return str.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function fetchExistingUrls(env: Env, urls: string[]): Promise<Set<string>> {
+  if (urls.length === 0) return new Set();
+
+  const existing = new Set<string>();
+  const CHUNK = 50;
+  for (let i = 0; i < urls.length; i += CHUNK) {
+    const chunk = urls.slice(i, i + CHUNK);
+    const urlQuery = chunk.map((u) => `"${u.replace(/"/g, '\\"')}"`).join(",");
+    const res = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/articles?url=in.(${encodeURIComponent(urlQuery)})&select=url`,
+      {
+        headers: {
+          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as Array<{ url: string }>;
+      for (const row of data) {
+        existing.add(row.url);
+      }
+    } else {
+      console.error("[cron] Failed to fetch existing URLs:", await res.text());
+    }
+  }
+  return existing;
+}
+
+function extractTextFromHtml(html: string): string {
+  // Strip out script, style, nav, header, footer, svg blocks
+  let clean = html
+    .replace(/<script[^>]*>([\s\S]*?)<\/script>/gi, " ")
+    .replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, " ")
+    .replace(/<nav[^>]*>([\s\S]*?)<\/nav>/gi, " ")
+    .replace(/<header[^>]*>([\s\S]*?)<\/header>/gi, " ")
+    .replace(/<footer[^>]*>([\s\S]*?)<\/footer>/gi, " ")
+    .replace(/<svg[^>]*>([\s\S]*?)<\/svg>/gi, " ");
+
+  // Extract paragraphs
+  const paragraphs: string[] = [];
+  const pRegex = /<p[^>]*>([\s\S]*?)<\/p>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = pRegex.exec(clean)) !== null) {
+    const text = stripHtml(decodeEntities(match[1]));
+    if (text.length > 20) {
+      paragraphs.push(text);
+    }
+  }
+
+  if (paragraphs.length > 0) {
+    return paragraphs.join("\n\n");
+  }
+
+  // Fallback: strip body tags
+  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyHtml = bodyMatch ? bodyMatch[1] : html;
+  return stripHtml(decodeEntities(bodyHtml));
 }
